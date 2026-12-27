@@ -1,0 +1,19 @@
+# Ignored dataset files & local artifacts
+src/data/raw/DEAM.zip
+src/data/raw/**/*.mp3
+src/data/raw/**/MEMD_audio/
+src/data/processed/*.csv
+src/data/processed/*.parquet
+
+# Local secrets, virtualenvs, and experiment tracking logs
+.env
+.venv/
+wandb/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.log
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
