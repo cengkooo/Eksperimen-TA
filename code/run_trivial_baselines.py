@@ -141,6 +141,10 @@ def run_trivial_baselines(
     deam_path: str | None = None,
     features_csv: str | None = None,
     allow_synthetic: bool = False,
+    n_values: list[int] | None = None,
+    n_pca: int = 12,
+    iqr_mult: float = 5.5,
+    random_state: int = 42,
 ) -> pd.DataFrame:
     meta = get_runtime_metadata()
     print(
@@ -152,10 +156,10 @@ def run_trivial_baselines(
     df_raw, audio_cols = load_or_generate_deam_dataset(
         deam_root=deam_dir,
         features_csv_path=features_csv,
-        random_state=42,
+        random_state=random_state,
         allow_synthetic=allow_synthetic,
     )
-    preprocessor = GaurPreprocessor(n_pca_components=12, iqr_multiplier=5.5)
+    preprocessor = GaurPreprocessor(n_pca_components=n_pca, iqr_multiplier=iqr_mult)
     df_clean, pca_cols = preprocessor.fit_transform(df_raw, audio_feature_cols=audio_cols)
     dataset = SongDatasetClass(df=df_clean, audio_feature_cols=pca_cols)
 
@@ -167,7 +171,7 @@ def run_trivial_baselines(
         ("Vertical_Q1_to_Q4", 1, 4),
         ("Vertical_Q2_to_Q3", 2, 3),
     ]
-    n_options = [5, 12, 19]
+    n_options = n_values if n_values is not None else [5, 12, 19]
 
     records = []
     for route_name, q_start, q_dest in routes:
@@ -228,6 +232,10 @@ if __name__ == "__main__":
     parser.add_argument("--deam-path", type=str, default=None, help="Override DEAM root directory")
     parser.add_argument("--features-csv", type=str, default=None, help="Optional extracted DEAM features CSV")
     parser.add_argument("--n-trials", type=int, default=5, help="Number of trials per config (default: 5)")
+    parser.add_argument("--n-values", nargs="+", type=int, default=[5, 12, 19], help="List of playlist lengths N")
+    parser.add_argument("--n-pca", type=int, default=12, help="Number of PCA components (default: 12)")
+    parser.add_argument("--iqr-mult", type=float, default=5.5, help="IQR outlier clipping multiplier (default: 5.5)")
+    parser.add_argument("--random-state", type=int, default=42, help="Random state (default: 42)")
     parser.add_argument("--output", type=str, default=None, help="Output CSV path")
     parser.add_argument("--allow-synthetic", action="store_true", help="Allow synthetic audio features for dry-runs")
     args = parser.parse_args()
@@ -237,4 +245,8 @@ if __name__ == "__main__":
         deam_path=args.deam_path,
         features_csv=args.features_csv,
         allow_synthetic=args.allow_synthetic,
+        n_values=args.n_values,
+        n_pca=args.n_pca,
+        iqr_mult=args.iqr_mult,
+        random_state=args.random_state,
     )

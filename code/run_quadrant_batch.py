@@ -62,6 +62,12 @@ def run_batch_quadrant_experiments(
     deam_path: str | None = None,
     features_csv: str | None = None,
     allow_synthetic: bool = False,
+    k_values: list[int] | None = None,
+    n_values: list[int] | None = None,
+    metrics: list[str] | None = None,
+    n_pca: int = 12,
+    iqr_mult: float = 5.5,
+    random_state: int = 42,
 ):
     print("=" * 75)
     print(" BATCH QUADRANT EXPERIMENTS ON DEAM DATASET (GAUR 2023 BASELINE)")
@@ -79,13 +85,13 @@ def run_batch_quadrant_experiments(
     df_raw, audio_cols = load_or_generate_deam_dataset(
         deam_root=deam_dir,
         features_csv_path=features_csv,
-        random_state=42,
+        random_state=random_state,
         allow_synthetic=allow_synthetic,
     )
     audio_mode = "SYNTHETIC AUDIO DRY-RUN" if df_raw.attrs.get("is_synthetic_audio") else "REAL AUDIO"
     print(f"[+] Loaded DEAM ({audio_mode}): {len(df_raw)} songs, {len(audio_cols)} audio features.")
 
-    preprocessor = GaurPreprocessor(n_pca_components=12, iqr_multiplier=5.5, n_bins=20)
+    preprocessor = GaurPreprocessor(n_pca_components=n_pca, iqr_multiplier=iqr_mult)
     df_clean, pca_cols = preprocessor.fit_transform(df_raw, audio_feature_cols=audio_cols)
 
     dataset = SongDatasetClass(df=df_clean, audio_feature_cols=pca_cols)
@@ -100,9 +106,9 @@ def run_batch_quadrant_experiments(
         ("Vertical_Q2_to_Q3", 2, 3),
     ]
 
-    k_options = [5, 7, 15]
-    n_options = [5, 12, 19]
-    metrics_options = ['cosine', 'euclidean', 'manhattan']
+    k_options = k_values if k_values is not None else [5, 7, 15]
+    n_options = n_values if n_values is not None else [5, 12, 19]
+    metrics_options = metrics if metrics is not None else ['cosine', 'euclidean', 'manhattan']
 
     records = []
     total_combinations = len(routes) * len(k_options) * len(n_options) * len(metrics_options) * n_trials
@@ -211,6 +217,12 @@ if __name__ == '__main__':
     parser.add_argument("--deam-path", type=str, default=None, help="Override DEAM root directory")
     parser.add_argument("--features-csv", type=str, default=None, help="Optional extracted DEAM features CSV")
     parser.add_argument("--n-trials", type=int, default=5, help="Number of trials per config (default: 5)")
+    parser.add_argument("--k-values", nargs="+", type=int, default=[5, 7, 15], help="List of Stage 1 K values")
+    parser.add_argument("--n-values", nargs="+", type=int, default=[5, 12, 19], help="List of playlist lengths N")
+    parser.add_argument("--metrics", nargs="+", default=["cosine", "euclidean", "manhattan"], help="Stage 2 distance metrics")
+    parser.add_argument("--n-pca", type=int, default=12, help="Number of PCA components (default: 12)")
+    parser.add_argument("--iqr-mult", type=float, default=5.5, help="IQR outlier clipping multiplier (default: 5.5)")
+    parser.add_argument("--random-state", type=int, default=42, help="Random state (default: 42)")
     parser.add_argument("--output", type=str, default=None, help="Output CSV path")
     parser.add_argument("--allow-synthetic", action="store_true", help="Allow synthetic audio features for dry-runs")
     args = parser.parse_args()
@@ -220,4 +232,10 @@ if __name__ == '__main__':
         deam_path=args.deam_path,
         features_csv=args.features_csv,
         allow_synthetic=args.allow_synthetic,
+        k_values=args.k_values,
+        n_values=args.n_values,
+        metrics=args.metrics,
+        n_pca=args.n_pca,
+        iqr_mult=args.iqr_mult,
+        random_state=args.random_state,
     )

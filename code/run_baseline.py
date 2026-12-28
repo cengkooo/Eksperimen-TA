@@ -91,6 +91,12 @@ def main():
     parser.add_argument('--use_deam', action='store_true', default=True, help="Use primary DEAM dataset (default: True)")
     parser.add_argument('--k_neighbors', type=int, default=7, help="K candidates in Stage 1 KNN (Gaur default: 7)")
     parser.add_argument('--playlist_length', type=int, default=12, help="Length N of generated playlist (Gaur default: 12)")
+    parser.add_argument('--n-pca', type=int, default=12, help="Number of PCA components (default: 12)")
+    parser.add_argument('--iqr-mult', type=float, default=5.5, help="IQR outlier clipping multiplier (default: 5.5)")
+    parser.add_argument('--metrics', nargs='+', default=['cosine', 'euclidean', 'manhattan'], help="Stage 2 distance metrics")
+    parser.add_argument('--seed-start', type=int, default=101, help="Seed for start song selection (default: 101)")
+    parser.add_argument('--seed-dest', type=int, default=202, help="Seed for destination song selection (default: 202)")
+    parser.add_argument('--random-state', type=int, default=42, help="Random state for synthetic dry-run / reproducibility")
     parser.add_argument('--features-csv', type=str, default=None, help="Optional path to extracted DEAM acoustic features CSV")
     parser.add_argument('--allow-synthetic', action='store_true', help="Allow synthetic audio features strictly for pipeline dry-runs")
     parser.add_argument('--output_dir', type=str, default=None, help="Output directory for results and plots")
@@ -125,7 +131,7 @@ def main():
         df_raw, audio_cols = load_or_generate_deam_dataset(
             deam_root=deam_dir,
             features_csv_path=args.features_csv,
-            random_state=42,
+            random_state=args.random_state,
             allow_synthetic=args.allow_synthetic,
         )
         is_synthetic = bool(df_raw.attrs.get("is_synthetic_audio", False))
@@ -136,7 +142,7 @@ def main():
         )
     elif args.allow_synthetic:
         print("[WARNING] DEAM directory not found; generating full synthetic dataset (--allow-synthetic).")
-        df_raw, audio_cols = generate_synthetic_dataset(n_samples=1500, random_state=42)
+        df_raw, audio_cols = generate_synthetic_dataset(n_samples=1500, random_state=args.random_state)
         dataset_name = "Synthetic Baseline (DRY-RUN)"
     else:
         raise FileNotFoundError(
@@ -147,11 +153,11 @@ def main():
     print(f"[+] Active Dataset: {dataset_name} | Total Tracks: {len(df_raw)} | Audio Features: {len(audio_cols)}")
 
     # 2. Preprocessing Pipeline
-    print("[*] Running Gaur Preprocessing (IQR Discretizer -> Yeo-Johnson -> 12D PCA -> MinMaxScaler [-1, 1])...")
-    preprocessor = GaurPreprocessor(n_pca_components=12, iqr_multiplier=5.5, n_bins=20)
+    print(f"[*] Running Gaur Preprocessing (IQR Clipping {args.iqr_mult}x -> Yeo-Johnson -> {args.n_pca}D PCA -> MinMaxScaler [-1, 1])...")
+    preprocessor = GaurPreprocessor(n_pca_components=args.n_pca, iqr_multiplier=args.iqr_mult)
     df_clean, pca_cols = preprocessor.fit_transform(df_raw, audio_feature_cols=audio_cols)
     var_exp = preprocessor.get_explained_variance_ratio()
-    print(f"[+] PCA 12 Components Fitted. Cumulative Explained Variance: {np.sum(var_exp)*100:.2f}%")
+    print(f"[+] PCA {len(pca_cols)} Components Fitted. Cumulative Explained Variance: {np.sum(var_exp)*100:.2f}%")
 
     # 3. Build Spatial Index & Dataset Container
     print("[*] Building KD-Tree over unique Valence-Arousal coordinates...")
@@ -160,8 +166,8 @@ def main():
 
     # 4. Define 4-Quadrant Traversal Test
     # Q3 (Sad) -> Q1 (Happy): Valence [- -> +], Arousal [- -> +]
-    song_start = dataset.get_song_in_quadrant(quadrant=3, seed=101)
-    song_dest = dataset.get_song_in_quadrant(quadrant=1, seed=202)
+    song_start = dataset.get_song_in_quadrant(quadrant=3, seed=args.seed_start)
+    song_dest = dataset.get_song_in_quadrant(quadrant=1, seed=args.seed_dest)
 
     print("\n" + "-" * 75)
     print(f"[*] Benchmark Traversal on {dataset_name}:")
@@ -171,7 +177,7 @@ def main():
     print("-" * 75)
 
     # 5. Compare Stage 2 Distance Metrics (Cosine vs. Euclidean vs. Manhattan)
-    metrics_to_test = ['cosine', 'euclidean', 'manhattan']
+    metrics_to_test = args.metrics
     results_summary = []
     playlist_dict = {}
 
