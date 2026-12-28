@@ -47,7 +47,7 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         cls.df_raw, cls.audio_cols = load_or_generate_deam_dataset(
             deam_root=cls.deam_path,
             random_state=42,
-            allow_synthetic=True,
+            allow_synthetic=True,  # pipeline unit test only; not for experiment results
         )
         
         # Fit preprocessor
@@ -175,8 +175,9 @@ class TestBaselineGaurPipeline(unittest.TestCase):
                 load_or_generate_deam_dataset(
                     deam_root=self.deam_path,
                     features_csv_path=str(missing_csv),
-                    allow_synthetic=False,
                 )
+            with self.assertRaises(FileNotFoundError):
+                extract_features_from_audio(Path(tmpdir) / "nonexistent.mp3")
             bad_mp3 = Path(tmpdir) / "corrupt.mp3"
             bad_mp3.write_bytes(b"not a valid mp3")
             with self.assertRaises(RuntimeError):

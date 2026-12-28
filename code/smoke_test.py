@@ -81,6 +81,8 @@ def main() -> None:
         allow_synthetic=args.allow_synthetic,
     )
     is_synthetic = bool(df_raw.attrs.get("is_synthetic_audio", False))
+    if is_synthetic:
+        print("[MODE: UJI ALUR SINTETIS — BUKAN HASIL EKSPERIMEN DEAM ASLI]")
     audio_label = "SYNTHETIC AUDIO DRY-RUN" if is_synthetic else "REAL DEAM AUDIO FEATURES"
 
     df_val_dyn, df_aro_dyn = load_deam_dynamic_annotations(deam_root=deam_root)
