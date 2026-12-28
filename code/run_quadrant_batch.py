@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+
 try:
     from tqdm import tqdm
 except ImportError:
@@ -41,11 +42,18 @@ except ImportError:
     pass
 
 from src.models.baseline_gaur.dataset import SongDatasetClass
-from src.models.baseline_gaur.deam_loader import get_default_deam_path, load_or_generate_deam_dataset
+from src.models.baseline_gaur.deam_loader import (
+    get_default_deam_path,
+    load_or_generate_deam_dataset,
+)
 from src.models.baseline_gaur.metrics import evaluate_playlist
 from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
 from src.models.baseline_gaur.preprocessing import GaurPreprocessor
-from src.models.baseline_gaur.utils_cuda import get_runtime_metadata, get_torch_device, log_vram_usage
+from src.models.baseline_gaur.utils_cuda import (
+    get_runtime_metadata,
+    get_torch_device,
+    log_vram_usage,
+)
 
 
 def run_batch_quadrant_experiments(

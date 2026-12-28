@@ -33,9 +33,15 @@ from src.models.baseline_gaur.metrics import evaluate_playlist
 from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
 from src.models.baseline_gaur.preprocessing import GaurPreprocessor
 from src.models.baseline_gaur.utils_cuda import get_runtime_metadata
-from src.models.proposed_trajectory.proposed_generator import TrajectoryAlignedPlaylistGenerator
-from src.models.proposed_trajectory.trajectory_extractor import extract_deam_trajectories
-from src.models.proposed_trajectory.trajectory_metrics import calculate_boundary_jump_metrics
+from src.models.proposed_trajectory.proposed_generator import (
+    TrajectoryAlignedPlaylistGenerator,
+)
+from src.models.proposed_trajectory.trajectory_extractor import (
+    extract_deam_trajectories,
+)
+from src.models.proposed_trajectory.trajectory_metrics import (
+    calculate_boundary_jump_metrics,
+)
 
 
 def attach_boundary_coords(playlist_df: pd.DataFrame, trajectories: dict) -> pd.DataFrame:

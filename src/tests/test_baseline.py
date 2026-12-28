@@ -34,7 +34,10 @@ from src.models.baseline_gaur.deam_loader import (
 from src.models.baseline_gaur.metrics import evaluate_playlist
 from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
 from src.models.baseline_gaur.preprocessing import GaurPreprocessor
-from src.models.baseline_gaur.stage1_knn import calculate_target_waypoint, query_stage1_knn
+from src.models.baseline_gaur.stage1_knn import (
+    calculate_target_waypoint,
+    query_stage1_knn,
+)
 from src.models.baseline_gaur.stage2_selector import calculate_audio_distance
 from src.models.baseline_gaur.utils_cuda import get_runtime_metadata
 
