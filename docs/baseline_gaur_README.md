@@ -4,7 +4,7 @@
 #### https://drive.google.com/drive/folders/1YIyq1PhKwOklye8QLa1nu56IjKw8oLUn
 
 > **Paper Title:** *Mood-Dynamic Playlist: Interpolating a Path of Emotions Using a KNN Algorithm*  
-> **Author:** Shaurya Gaur (Master's Thesis, University of Victoria / Springer EvoMUSART 2024)  
+> **Author:** Shaurya Gaur (Honors Baccalaureate Thesis, Oregon State University / Springer EvoMUSART 2024)  
 > **Primary Dataset:** **DEAM (`EXPERIMENT/Dataset/DEAM/`)** — 1,802 audio tracks (`.mp3`, 45s) with static & dynamic (2 Hz) emotion annotations.  
 > **Hardware Target:** NVIDIA GeForce RTX 3070 Ti (8GB GDDR6X, CUDA Compute 8.6) + PyTorch 2.x  
 > **OS Target:** CachyOS Linux (Arch-based) — semua perintah memakai shell `bash`  

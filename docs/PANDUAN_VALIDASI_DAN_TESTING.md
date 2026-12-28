@@ -1,6 +1,6 @@
 # 🧪 Panduan Lengkap Validasi, Testing, & Analisis Kesesuaian Baseline Gaur (2023) pada Dataset DEAM
 
-> **Rujukan Utama:** Shaurya Gaur (*"Mood-Dynamic Playlist: Interpolating a Path of Emotions Using a KNN Algorithm"*, University of Victoria 2023 / Springer EvoMUSART 2024).  
+> **Rujukan Utama:** Shaurya Gaur (*"Mood-Dynamic Playlist: Interpolating a Path of Emotions Using a KNN Algorithm"*, Honors Baccalaureate Thesis, Oregon State University 2023 / Springer EvoMUSART 2024).  
 > **Target Dataset:** **DEAM (Database for Emotion Analysis in Music)** — `EXPERIMENT/Dataset/DEAM/`.  
 > **Standar Mutu:** Open Data & Kesiapan *Code Walkthrough* (Bobot 10% Sidang Tugas Akhir IF ITERA).
 

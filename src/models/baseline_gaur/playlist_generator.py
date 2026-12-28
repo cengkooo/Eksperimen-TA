@@ -66,11 +66,12 @@ class TwoStagePlaylistGenerator:
             s_last_va = np.array([last_song['valence'], last_song['arousal']], dtype=np.float64)
             
             # 1. Compute target waypoint S_T (Equation 5)
-            # Remaining steps = playlist_length - current_step
+            # last_song sits at index (current_step - 1); destination sits at index (playlist_length - 1).
+            # True remaining transitions = (playlist_length - 1) - (current_step - 1) = playlist_length - current_step.
             target_va = calculate_target_waypoint(
                 s_last_va=s_last_va,
                 s_dest_va=s_dest_va,
-                current_step=current_step,
+                current_step=current_step - 1,
                 total_steps=playlist_length - 1
             )
             

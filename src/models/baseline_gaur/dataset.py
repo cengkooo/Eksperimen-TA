@@ -63,24 +63,25 @@ class SongDatasetClass:
         return self.track_lookup.get(str(track_id))
 
     def get_random_song(self, seed: Optional[int] = None) -> dict:
-        """Picks a random song from the dataset."""
-        if seed is not None:
-            np.random.seed(seed)
-        idx = np.random.randint(0, len(self.df))
+        """Picks a random song from the dataset using a local RNG (no global seed side effect)."""
+        rng = np.random.default_rng(seed)
+        idx = int(rng.integers(0, len(self.df)))
         tid = str(self.df.iloc[idx]['track_id'])
         return self.track_lookup[tid]
 
     def get_song_in_quadrant(self, quadrant: int, seed: Optional[int] = None) -> dict:
         """
-        Retrieves a song situated in a specific Russell V-A quadrant:
-        Quadrant 1: Happy/Exuberant (Valence > 0, Arousal > 0)
-        Quadrant 2: Angry/Anxious   (Valence < 0, Arousal > 0)
-        Quadrant 3: Sad/Depressed   (Valence < 0, Arousal < 0)
-        Quadrant 4: Calm/Relaxed    (Valence > 0, Arousal < 0)
+        Retrieves a song situated firmly in a specific Russell V-A quadrant using a ±0.1
+        neutral buffer (falling back to the 0.0 axis boundary if the buffered subset is empty).
+        Uses a local RNG so callers' global NumPy random state is not mutated.
+
+        Quadrant 1: Happy/Exuberant (Valence >= 0.1, Arousal >= 0.1)
+        Quadrant 2: Angry/Anxious   (Valence <= -0.1, Arousal >= 0.1)
+        Quadrant 3: Sad/Depressed   (Valence <= -0.1, Arousal <= -0.1)
+        Quadrant 4: Calm/Relaxed    (Valence >= 0.1, Arousal <= -0.1)
         """
-        if seed is not None:
-            np.random.seed(seed)
-            
+        rng = np.random.default_rng(seed)
+
         if quadrant == 1:
             subset = self.df[(self.df[self.val_col] >= 0.1) & (self.df[self.aro_col] >= 0.1)]
         elif quadrant == 2:
@@ -91,7 +92,7 @@ class SongDatasetClass:
             subset = self.df[(self.df[self.val_col] >= 0.1) & (self.df[self.aro_col] <= -0.1)]
         else:
             raise ValueError(f"Invalid quadrant {quadrant}. Must be 1, 2, 3, or 4.")
-            
+
         if len(subset) == 0:
             # Fallback to broader zero boundary
             if quadrant == 1:
@@ -102,8 +103,8 @@ class SongDatasetClass:
                 subset = self.df[(self.df[self.val_col] <= 0) & (self.df[self.aro_col] <= 0)]
             elif quadrant == 4:
                 subset = self.df[(self.df[self.val_col] >= 0) & (self.df[self.aro_col] <= 0)]
-                
-        idx = np.random.choice(subset.index)
+
+        idx = int(rng.choice(subset.index.to_numpy()))
         tid = str(self.df.loc[idx, 'track_id'])
         return self.track_lookup[tid]
 

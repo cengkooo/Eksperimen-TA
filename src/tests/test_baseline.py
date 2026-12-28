@@ -202,6 +202,53 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         for key in ("env_name", "device_type", "gpu_name", "torch_version", "cuda_version", "git_commit_sha"):
             self.assertIn(key, meta)
 
+    def test_11_playlist_waypoint_no_off_by_one(self):
+        """Verifies Equation 5 receives last_song index so remaining_steps never drops to 1 before N-1."""
+        from unittest.mock import patch
+
+        recorded_calls = []
+        original_fn = calculate_target_waypoint
+
+        def spy_waypoint(s_last_va, s_dest_va, current_step, total_steps):
+            recorded_calls.append((current_step, total_steps, total_steps - current_step))
+            return original_fn(s_last_va, s_dest_va, current_step, total_steps)
+
+        s_start = self.dataset.get_song_in_quadrant(3, seed=11)
+        s_dest = self.dataset.get_song_in_quadrant(1, seed=22)
+        gen = TwoStagePlaylistGenerator(self.dataset, k_neighbors=5, metric='cosine')
+
+        with patch("src.models.baseline_gaur.playlist_generator.calculate_target_waypoint", side_effect=spy_waypoint):
+            p_df = gen.generate_playlist(s_start['track_id'], s_dest['track_id'], playlist_length=4)
+
+        self.assertEqual(len(p_df), 4)
+        self.assertEqual(recorded_calls, [(0, 3, 3), (1, 3, 2)])
+
+    def test_12_preprocessor_transform_uses_fitted_iqr_bounds(self):
+        """Verifies transform() applies fitted training IQR bounds rather than recomputing on val/test."""
+        rng = np.random.default_rng(7)
+        train_df = pd.DataFrame({
+            "track_id": [f"TR_{i}" for i in range(40)],
+            "song_title": [f"T {i}" for i in range(40)],
+            "artist_name": ["A"] * 40,
+            "valence": rng.uniform(-1, 1, 40),
+            "arousal": rng.uniform(-1, 1, 40),
+            "f1": rng.normal(0.0, 1.0, 40),
+            "f2": rng.normal(10.0, 2.0, 40),
+        })
+        prep = GaurPreprocessor(n_pca_components=2, iqr_multiplier=1.5)
+        prep.fit_transform(train_df, ["f1", "f2"])
+        expected_bounds = dict(prep.iqr_bounds_)
+
+        # Extreme val set with completely different scale
+        val_df = train_df.iloc[:4].copy()
+        val_df["f1"] = [1000.0, -1000.0, 500.0, -500.0]
+        clipped = prep.apply_iqr_clipping(val_df, ["f1", "f2"])
+
+        low, high = expected_bounds["f1"]
+        self.assertAlmostEqual(clipped["f1"].max(), high, places=6)
+        self.assertAlmostEqual(clipped["f1"].min(), low, places=6)
+        self.assertEqual(prep.iqr_bounds_, expected_bounds)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

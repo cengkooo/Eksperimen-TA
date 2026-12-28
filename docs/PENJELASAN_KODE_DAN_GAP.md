@@ -1,7 +1,7 @@
 # Penjelasan Menyeluruh Kode & Gap Penelitian
 
 > **Objek:** `~/TA-123140205/Code/Baseline-KNN-Gaur/`
-> **Referensi ilmiah:** Shaurya Gaur, *"Mood-Dynamic Playlist: Interpolating a Path of Emotions Using a KNN Algorithm"* (Master's Thesis, University of Victoria, 2023 / Springer EvoMUSART 2024)
+> **Referensi ilmiah:** Shaurya Gaur, *"Mood-Dynamic Playlist: Interpolating a Path of Emotions Using a KNN Algorithm"* (Honors Baccalaureate Thesis, Oregon State University, 2023 / Springer EvoMUSART 2024)
 > **Dataset:** DEAM — 1.802 klip audio 45 detik, anotasi emosi statis + dinamis (2 Hz)
 > **Status kode:** replikasi baseline sudah berjalan end-to-end, **tanpa training model**
 > **Dokumen ini:** menjelaskan apa yang *sebenarnya* terjadi saat kode dijalankan, kelemahan implementasinya, angka hasilnya, dan di mana celah penelitian (research gap) yang bisa diisi TA.

@@ -28,20 +28,32 @@ def main():
     v_df = pd.read_csv(v_path)
     a_df = pd.read_csv(a_path)
 
-    # Filter kolom waktu untuk klip 45 detik standar (15.000 ms s/d 45.000 ms, sampling 2 Hz = 500 ms)
-    # Catatan: 15 detik pertama dibuang mengikuti rekomendasi Aljanaki et al. (2017) & Eerola (2026) karena persepsi adaptasi anotator
-    time_cols = [f"sample_{t}ms" for t in range(15000, 45500, 500) if f"sample_{t}ms" in v_df.columns]
-    
-    v_mat = v_df[time_cols].values
-    a_mat = a_df[time_cols].values
+    # Filter kolom waktu untuk klip 45 detik standar (15.000 ms s/d 44.500 ms, sampling 2 Hz = 500 ms -> tepat 60 frame)
+    # Catatan:
+    # - 15 detik pertama dibuang mengikuti rekomendasi Aljanaki et al. (2017) & Eerola (2026) karena adaptasi persepsi anotator.
+    # - Kolom sample_45000ms dikecualikan karena bernilai NaN pada 1.744 / 1.802 lagu DEAM.
+    time_cols = [f"sample_{t}ms" for t in range(15000, 45000, 500) if f"sample_{t}ms" in v_df.columns]
+    if len(time_cols) != 60:
+        raise ValueError(f"Expected 60 valid 2 Hz columns (15000ms-44500ms), found {len(time_cols)}.")
+
+    v_mat = v_df[time_cols].to_numpy(dtype=np.float64)
+    a_mat = a_df[time_cols].to_numpy(dtype=np.float64)
+
+    if np.isnan(v_mat).any() or np.isnan(a_mat).any():
+        v_nan = int(np.isnan(v_mat).sum())
+        a_nan = int(np.isnan(a_mat).sum())
+        raise ValueError(
+            f"Unexpected NaN values in dynamic annotation window ({time_cols[0]}..{time_cols[-1]}): "
+            f"valence_nan={v_nan}, arousal_nan={a_nan}."
+        )
 
     # 1. Variansi & Rentang Intra-Lagu
-    v_std = np.nanstd(v_mat, axis=1)
-    a_std = np.nanstd(a_mat, axis=1)
-    v_range = np.nanmax(v_mat, axis=1) - np.nanmin(v_mat, axis=1)
-    a_range = np.nanmax(a_mat, axis=1) - np.nanmin(a_mat, axis=1)
+    v_std = np.std(v_mat, axis=1)
+    a_std = np.std(a_mat, axis=1)
+    v_range = np.max(v_mat, axis=1) - np.min(v_mat, axis=1)
+    a_range = np.max(a_mat, axis=1) - np.min(a_mat, axis=1)
 
-    # 2. Vektor Pergeseran Titik Awal (15s) ke Titik Akhir (45s)
+    # 2. Vektor Pergeseran Titik Awal (15.0s) ke Titik Akhir (44.5s)
     start_v = v_mat[:, 0]
     start_a = a_mat[:, 0]
     end_v = v_mat[:, -1]
@@ -55,6 +67,8 @@ def main():
         q[(v < 0) & (a >= 0)] = 2
         q[(v < 0) & (a < 0)] = 3
         q[(v >= 0) & (a < 0)] = 4
+        if np.any(q == 0):
+            raise ValueError("Invalid quadrant assignment (0) detected.")
         return q
 
     q_start = get_quadrant(start_v, start_a)
@@ -64,19 +78,19 @@ def main():
     results = {
         "dataset": "DEAM (MediaEval 2017)",
         "total_songs": int(len(v_df)),
-        "analyzed_time_window": "15.0s - 45.0s (30 detik efektif, 60 timeframes)",
+        "analyzed_time_window": "15.0s - 44.5s (30 detik efektif, 60 timeframes, 0 NaN)",
         "sampling_rate_hz": 2.0,
         "metrics": {
-            "mean_intra_song_v_std": float(np.nanmean(v_std)),
-            "max_intra_song_v_std": float(np.nanmax(v_std)),
-            "mean_intra_song_a_std": float(np.nanmean(a_std)),
-            "max_intra_song_a_std": float(np.nanmax(a_std)),
-            "mean_intra_song_v_range": float(np.nanmean(v_range)),
-            "max_intra_song_v_range": float(np.nanmax(v_range)),
-            "mean_intra_song_a_range": float(np.nanmean(a_range)),
-            "max_intra_song_a_range": float(np.nanmax(a_range)),
-            "mean_euclidean_displacement": float(np.nanmean(euclidean_displacement)),
-            "max_euclidean_displacement": float(np.nanmax(euclidean_displacement)),
+            "mean_intra_song_v_std": float(np.mean(v_std)),
+            "max_intra_song_v_std": float(np.max(v_std)),
+            "mean_intra_song_a_std": float(np.mean(a_std)),
+            "max_intra_song_a_std": float(np.max(a_std)),
+            "mean_intra_song_v_range": float(np.mean(v_range)),
+            "max_intra_song_v_range": float(np.max(v_range)),
+            "mean_intra_song_a_range": float(np.mean(a_range)),
+            "max_intra_song_a_range": float(np.max(a_range)),
+            "mean_euclidean_displacement": float(np.mean(euclidean_displacement)),
+            "max_euclidean_displacement": float(np.max(euclidean_displacement)),
             "quadrant_crossing_songs_count": int(np.sum(quadrant_crossing)),
             "quadrant_crossing_percentage": float(np.mean(quadrant_crossing) * 100.0)
         }

@@ -102,7 +102,7 @@ def run_batch_quadrant_experiments(
 
     k_options = [5, 7, 15]
     n_options = [5, 12, 19]
-    metrics_options = ['cosine', 'euclidean']
+    metrics_options = ['cosine', 'euclidean', 'manhattan']
 
     records = []
     total_combinations = len(routes) * len(k_options) * len(n_options) * len(metrics_options) * n_trials
@@ -157,10 +157,53 @@ def run_batch_quadrant_experiments(
     results_df.to_csv(output_csv, index=False)
     print(f"\n[+] Successfully saved {len(results_df)} batch experiment rows to:\n    {output_csv}")
 
-    # Summary table
-    grouped = results_df.groupby(['Route', 'Distance_Metric'])[['Smoothness_PCC', 'Evenness_VA_Var', 'Evenness_Audio_Var']].mean().reset_index()
-    print("\n=== AGGREGATED BENCHMARK BY ROUTE & METRIC ===")
+    # Summary table (mean ± std)
+    grouped = (
+        results_df.groupby(['Route', 'Distance_Metric'])[
+            ['Smoothness_PCC', 'Evenness_VA_Var', 'Evenness_Audio_Var']
+        ]
+        .agg(['mean', 'std'])
+        .reset_index()
+    )
+    print("\n=== AGGREGATED BENCHMARK BY ROUTE & METRIC (MEAN / STD) ===")
     print(grouped.to_string(index=False))
+
+    # Paired Wilcoxon signed-rank test across distance metrics (paired by Route, K, N, Trial)
+    try:
+        from scipy.stats import wilcoxon
+
+        pivot_pcc = results_df.pivot(
+            index=['Route', 'K_Neighbors', 'Playlist_Length', 'Trial'],
+            columns='Distance_Metric',
+            values='Smoothness_PCC',
+        ).dropna()
+        stat_records = []
+        metric_pairs = [('cosine', 'euclidean'), ('cosine', 'manhattan'), ('euclidean', 'manhattan')]
+        for m_a, m_b in metric_pairs:
+            if m_a in pivot_pcc.columns and m_b in pivot_pcc.columns:
+                diff = pivot_pcc[m_a] - pivot_pcc[m_b]
+                if (diff != 0).any():
+                    stat, p_val = wilcoxon(pivot_pcc[m_a], pivot_pcc[m_b])
+                else:
+                    stat, p_val = 0.0, 1.0
+                stat_records.append({
+                    'Metric_A': m_a,
+                    'Metric_B': m_b,
+                    'N_Pairs': len(pivot_pcc),
+                    'Mean_Diff_A_minus_B': float(diff.mean()),
+                    'Wilcoxon_Stat': float(stat),
+                    'p_value': float(p_val),
+                    'Significant_0.05': bool(p_val < 0.05),
+                })
+        if stat_records:
+            stats_df = pd.DataFrame(stat_records)
+            stats_path = os.path.join(os.path.dirname(output_csv), "batch_wilcoxon_metrics_deam.csv")
+            stats_df.to_csv(stats_path, index=False)
+            print("\n=== PAIRED WILCOXON SIGNED-RANK TEST (SMOOTHNESS PCC) ===")
+            print(stats_df.to_string(index=False))
+            print(f"[+] Saved Wilcoxon summary to: {stats_path}")
+    except Exception as exc:
+        print(f"[WARN] Could not compute Wilcoxon summary: {exc}")
 
 
 if __name__ == '__main__':

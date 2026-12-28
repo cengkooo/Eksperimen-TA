@@ -10,9 +10,9 @@
     "routes": 6,
     "k_values": [5, 7, 15],
     "playlist_lengths": [5, 12, 19],
-    "metrics": ["cosine", "euclidean"],
+    "metrics": ["cosine", "euclidean", "manhattan"],
     "n_runs_per_config": 5,
-    "total_evaluations": 540
+    "total_evaluations": 810
   },
   "random_state": 42,
   "hardware": {
