@@ -8,11 +8,11 @@ Evaluates across variations of K neighbors and playlist length N.
 Outputs comprehensive summary statistics to experiments/results/
 """
 
+import argparse
 import os
 import sys
-import json
-import itertools
-import numpy as np
+from pathlib import Path
+
 import pandas as pd
 try:
     from tqdm import tqdm
@@ -29,30 +29,53 @@ except ImportError:
         def close(self):
             pass
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
-exp_root = os.path.abspath(os.path.join(current_dir, ".."))
+exp_root = str(Path(__file__).resolve().parents[1])
 if exp_root not in sys.path:
     sys.path.insert(0, exp_root)
 
-from src.models.baseline_gaur.preprocessing import GaurPreprocessor
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(exp_root) / ".env")
+except ImportError:
+    pass
+
 from src.models.baseline_gaur.dataset import SongDatasetClass
-from src.models.baseline_gaur.deam_loader import load_or_generate_deam_dataset, get_default_deam_path
-from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
+from src.models.baseline_gaur.deam_loader import get_default_deam_path, load_or_generate_deam_dataset
 from src.models.baseline_gaur.metrics import evaluate_playlist
-from src.models.baseline_gaur.utils_cuda import get_torch_device, log_vram_usage
+from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
+from src.models.baseline_gaur.preprocessing import GaurPreprocessor
+from src.models.baseline_gaur.utils_cuda import get_runtime_metadata, get_torch_device, log_vram_usage
 
 
-def run_batch_quadrant_experiments(n_trials: int = 10, output_csv: str = None):
+def run_batch_quadrant_experiments(
+    n_trials: int = 5,
+    output_csv: str | None = None,
+    deam_path: str | None = None,
+    features_csv: str | None = None,
+    allow_synthetic: bool = False,
+):
     print("=" * 75)
     print(" BATCH QUADRANT EXPERIMENTS ON DEAM DATASET (GAUR 2023 BASELINE)")
     print("=" * 75)
-    
-    device = get_torch_device(prefer_cuda=True)
+
+    meta = get_runtime_metadata()
+    print(
+        f"[*] Runtime: env={meta['env_name']} | device={meta['device_type']} "
+        f"| gpu={meta['gpu_name']} | git={meta['git_commit_sha']}"
+    )
+    get_torch_device(prefer_cuda=True)
     log_vram_usage()
 
-    deam_dir = get_default_deam_path()
-    df_raw, audio_cols = load_or_generate_deam_dataset(deam_root=deam_dir, random_state=42)
-    print(f"[+] Loaded DEAM: {len(df_raw)} songs, {len(audio_cols)} audio features.")
+    deam_dir = deam_path or get_default_deam_path()
+    df_raw, audio_cols = load_or_generate_deam_dataset(
+        deam_root=deam_dir,
+        features_csv_path=features_csv,
+        random_state=42,
+        allow_synthetic=allow_synthetic,
+    )
+    audio_mode = "SYNTHETIC AUDIO DRY-RUN" if df_raw.attrs.get("is_synthetic_audio") else "REAL AUDIO"
+    print(f"[+] Loaded DEAM ({audio_mode}): {len(df_raw)} songs, {len(audio_cols)} audio features.")
 
     preprocessor = GaurPreprocessor(n_pca_components=12, iqr_multiplier=5.5, n_bins=20)
     df_clean, pca_cols = preprocessor.fit_transform(df_raw, audio_feature_cols=audio_cols)
@@ -111,8 +134,8 @@ def run_batch_quadrant_experiments(n_trials: int = 10, output_csv: str = None):
                                 'Mean_VA_Step': eval_res['evenness_va_mean_rmse'],
                                 'Mean_Audio_Step': eval_res['evenness_audio_mean_rmse']
                             })
-                        except Exception as e:
-                            pass
+                        except Exception as exc:
+                            print(f"[WARN] Failed {route_name} K={k} N={length} metric={metric} trial={trial_idx}: {exc}")
                         pbar.update(1)
 
     pbar.close()
@@ -133,4 +156,17 @@ def run_batch_quadrant_experiments(n_trials: int = 10, output_csv: str = None):
 
 
 if __name__ == '__main__':
-    run_batch_quadrant_experiments(n_trials=5)
+    parser = argparse.ArgumentParser(description="Batch 6-route quadrant evaluation for Gaur (2023) baseline.")
+    parser.add_argument("--deam-path", type=str, default=None, help="Override DEAM root directory")
+    parser.add_argument("--features-csv", type=str, default=None, help="Optional extracted DEAM features CSV")
+    parser.add_argument("--n-trials", type=int, default=5, help="Number of trials per config (default: 5)")
+    parser.add_argument("--output", type=str, default=None, help="Output CSV path")
+    parser.add_argument("--allow-synthetic", action="store_true", help="Allow synthetic audio features for dry-runs")
+    args = parser.parse_args()
+    run_batch_quadrant_experiments(
+        n_trials=args.n_trials,
+        output_csv=args.output,
+        deam_path=args.deam_path,
+        features_csv=args.features_csv,
+        allow_synthetic=args.allow_synthetic,
+    )

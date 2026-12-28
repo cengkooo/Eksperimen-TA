@@ -17,7 +17,7 @@ from .split_utils import (
     stratified_kfold_deam,
     save_split_manifests
 )
-from .utils_cuda import get_torch_device, log_vram_usage
+from .utils_cuda import get_runtime_metadata, get_torch_device, log_vram_usage
 
 __all__ = [
     'GaurPreprocessor',
@@ -40,6 +40,7 @@ __all__ = [
     'create_catalog_query_split',
     'stratified_kfold_deam',
     'save_split_manifests',
+    'get_runtime_metadata',
     'get_torch_device',
-    'log_vram_usage'
+    'log_vram_usage',
 ]

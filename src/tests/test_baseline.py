@@ -12,33 +12,43 @@ Runs comprehensive sanity and algorithmic verification checks:
 7. Test Gaur Evaluation Metrics (Smoothness PCC in [0, 1], Evenness Variance >= 0)
 """
 
-import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 # Add EXPERIMENT root to python path
-current_dir = os.path.dirname(os.path.abspath(__file__))
-exp_root = os.path.abspath(os.path.join(current_dir, "..", ".."))
-if exp_root not in sys.path:
-    sys.path.insert(0, exp_root)
+exp_root = Path(__file__).resolve().parents[2]
+if str(exp_root) not in sys.path:
+    sys.path.insert(0, str(exp_root))
 
-from src.models.baseline_gaur.deam_loader import load_deam_static_annotations, load_or_generate_deam_dataset, get_default_deam_path
-from src.models.baseline_gaur.preprocessing import GaurPreprocessor
 from src.models.baseline_gaur.dataset import SongDatasetClass
-from src.models.baseline_gaur.stage1_knn import calculate_target_waypoint, query_stage1_knn
-from src.models.baseline_gaur.stage2_selector import calculate_audio_distance, select_best_candidate
+from src.models.baseline_gaur.deam_extractor import extract_features_from_audio
+from src.models.baseline_gaur.deam_loader import (
+    get_default_deam_path,
+    load_or_generate_deam_dataset,
+)
+from src.models.baseline_gaur.metrics import evaluate_playlist
 from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
-from src.models.baseline_gaur.metrics import calculate_smoothness_pcc, calculate_evenness_variance, evaluate_playlist
+from src.models.baseline_gaur.preprocessing import GaurPreprocessor
+from src.models.baseline_gaur.stage1_knn import calculate_target_waypoint, query_stage1_knn
+from src.models.baseline_gaur.stage2_selector import calculate_audio_distance
+from src.models.baseline_gaur.utils_cuda import get_runtime_metadata
 
 
 class TestBaselineGaurPipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        """Loads and prepares test dataset once for the test suite."""
+        """Loads and prepares test dataset once (explicitly allowing synthetic audio in unit tests)."""
         cls.deam_path = get_default_deam_path()
-        cls.df_raw, cls.audio_cols = load_or_generate_deam_dataset(deam_root=cls.deam_path, random_state=42)
+        cls.df_raw, cls.audio_cols = load_or_generate_deam_dataset(
+            deam_root=cls.deam_path,
+            random_state=42,
+            allow_synthetic=True,
+        )
         
         # Fit preprocessor
         cls.preprocessor = GaurPreprocessor(n_pca_components=12, iqr_multiplier=5.5, n_bins=20)
@@ -156,6 +166,37 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         # Evenness Variance must be non-negative
         self.assertGreaterEqual(metrics['evenness_va_var'], 0.0)
         self.assertGreaterEqual(metrics['evenness_audio_var'], 0.0)
+
+    def test_09_silent_synthetic_fallback_disabled(self):
+        """Ensures missing features raise FileNotFoundError by default and extractor never fabricates audio."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing_csv = Path(tmpdir) / "missing_features.csv"
+            with self.assertRaises(FileNotFoundError):
+                load_or_generate_deam_dataset(
+                    deam_root=self.deam_path,
+                    features_csv_path=str(missing_csv),
+                    allow_synthetic=False,
+                )
+            bad_mp3 = Path(tmpdir) / "corrupt.mp3"
+            bad_mp3.write_bytes(b"not a valid mp3")
+            with self.assertRaises(RuntimeError):
+                extract_features_from_audio(bad_mp3)
+
+    def test_10_features_schema_validation_and_metadata(self):
+        """Verifies invalid features CSV schema fails fast and runtime metadata exposes expected keys."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_csv = Path(tmpdir) / "bad_features.csv"
+            pd.DataFrame({"song_id": [2, 2], "rms_energy": [0.1, 0.2]}).to_csv(bad_csv, index=False)
+            with self.assertRaises(ValueError):
+                load_or_generate_deam_dataset(
+                    deam_root=self.deam_path,
+                    features_csv_path=str(bad_csv),
+                    allow_synthetic=False,
+                )
+
+        meta = get_runtime_metadata()
+        for key in ("env_name", "device_type", "gpu_name", "torch_version", "cuda_version", "git_commit_sha"):
+            self.assertIn(key, meta)
 
 
 if __name__ == '__main__':

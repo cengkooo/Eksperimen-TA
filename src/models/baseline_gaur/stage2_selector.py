@@ -11,8 +11,8 @@ Supported distance metrics tested by Gaur:
 - 'manhattan' (L1 Cityblock Distance)
 
 Hardware Acceleration:
-Supports PyTorch CUDA batch tensor operations on NVIDIA GeForce RTX 3070 Ti,
-with graceful fallback to NumPy / Scipy when running on CPU.
+Supports PyTorch CUDA batch tensor operations when a CUDA GPU is available,
+with graceful fallback to NumPy / SciPy when running on CPU.
 """
 
 import numpy as np
@@ -54,7 +54,7 @@ def select_best_candidate_torch(dataset: SongDatasetClass,
                                 metric: str = 'cosine',
                                 device: Optional[str] = None) -> Tuple[str, float]:
     """
-    PyTorch CUDA accelerated batch candidate distance ranking on NVIDIA RTX 3070 Ti.
+    PyTorch accelerated batch candidate distance ranking (CUDA when available, else CPU).
     """
     if device is None:
         device = 'cuda:0' if (TORCH_AVAILABLE and torch.cuda.is_available()) else 'cpu'

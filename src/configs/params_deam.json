@@ -1,6 +1,6 @@
 {
   "dataset": "DEAM",
-  "feature_mode": "B (real acoustic features from 1802 MP3, data/processed/deam_extracted_features.csv)",
+  "feature_mode": "real_required (src/data/processed/deam_extracted_features.csv; use --allow-synthetic strictly for dry-runs)",
   "single_run": {
     "playlist_length": 12,
     "k_neighbors": 7,
@@ -16,8 +16,8 @@
   },
   "random_state": 42,
   "hardware": {
-    "preferred_device": "cuda",
-    "gpu_name": "NVIDIA GeForce RTX 3070 Ti",
+    "preferred_device": "auto",
+    "gpu_name": "auto",
     "batch_size": 256
   }
 }

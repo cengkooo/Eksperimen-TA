@@ -181,9 +181,9 @@ def save_split_manifests(
 
 
 if __name__ == "__main__":
-    from .deam_loader import load_or_generate_deam_dataset
+    from .deam_loader import load_deam_static_annotations
     print("Testing DEAM Stratified Split...")
-    df, _ = load_or_generate_deam_dataset()
+    df = load_deam_static_annotations()
     df['quadrant'] = assign_emotion_quadrant(df)
     
     print("\n[Original DEAM Quadrant Distribution]:")

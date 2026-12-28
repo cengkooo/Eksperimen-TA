@@ -1,37 +1,45 @@
 """
 End-to-End Experiment Execution for Shaurya Gaur (2023) Baseline.
 Primary Dataset: DEAM (Database for Emotion Analysis in Music)
-Hardware: PyTorch CUDA (NVIDIA GeForce RTX 3070 Ti) with CPU fallback.
+Hardware: Auto-detects CUDA GPU (PyTorch) with CPU fallback (NumPy/SciPy).
 
 Runs:
-1. Loads primary dataset DEAM (1,802 songs) from EXPERIMENT/Dataset/DEAM/ with normalized Valence-Arousal [-1, 1]
+1. Loads primary dataset DEAM (1,802 songs) from DEAM_ROOT / src/data/raw/DEAM/ with normalized Valence-Arousal [-1, 1]
 2. Preprocessing: IQR Discretizer -> Yeo-Johnson PowerTransformer -> 12D PCA -> MinMaxScaler [-1, 1]
 3. SongDatasetClass & KD-Tree indexing on 2D emotion space
 4. 4-Quadrant Traversal experiment (e.g. Sad (Q3) -> Happy (Q1))
 5. Stage 2 Distance Metric Evaluation (Cosine vs. Euclidean vs. Manhattan)
 6. Metrics: Smoothness (PCC) and Evenness (Var(RMSE) / sqrt(D))
-7. Trajectory visualization plot saved to experiments/results/
+7. Trajectory visualization plot saved to results/
 """
 
+import argparse
 import os
 import sys
-import argparse
+from pathlib import Path
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 
 # Ensure EXPERIMENT root is importable
-current_dir = os.path.dirname(os.path.abspath(__file__))
-exp_root = os.path.abspath(os.path.join(current_dir, ".."))
+exp_root = str(Path(__file__).resolve().parents[1])
 if exp_root not in sys.path:
     sys.path.insert(0, exp_root)
 
-from src.models.baseline_gaur.preprocessing import GaurPreprocessor
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(exp_root) / ".env")
+except ImportError:
+    pass
+
 from src.models.baseline_gaur.dataset import SongDatasetClass, generate_synthetic_dataset
-from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
+from src.models.baseline_gaur.deam_loader import get_default_deam_path, load_or_generate_deam_dataset
 from src.models.baseline_gaur.metrics import evaluate_playlist
-from src.models.baseline_gaur.deam_loader import load_or_generate_deam_dataset, get_default_deam_path
-from src.models.baseline_gaur.utils_cuda import get_torch_device, log_vram_usage
+from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
+from src.models.baseline_gaur.preprocessing import GaurPreprocessor
+from src.models.baseline_gaur.utils_cuda import get_runtime_metadata, get_torch_device, log_vram_usage
 
 
 def plot_playlist_trajectory(playlist_dfs: dict, save_path: str, dataset_label: str = "DEAM"):
@@ -73,6 +81,8 @@ def main():
     parser.add_argument('--use_deam', action='store_true', default=True, help="Use primary DEAM dataset (default: True)")
     parser.add_argument('--k_neighbors', type=int, default=7, help="K candidates in Stage 1 KNN (Gaur default: 7)")
     parser.add_argument('--playlist_length', type=int, default=12, help="Length N of generated playlist (Gaur default: 12)")
+    parser.add_argument('--features-csv', type=str, default=None, help="Optional path to extracted DEAM acoustic features CSV")
+    parser.add_argument('--allow-synthetic', action='store_true', help="Allow synthetic audio features strictly for pipeline dry-runs")
     parser.add_argument('--output_dir', type=str, default=None, help="Output directory for results and plots")
     args = parser.parse_args()
 
@@ -90,19 +100,39 @@ def main():
     print("=" * 75)
 
     # 0. Hardware / CUDA status check
-    device = get_torch_device(prefer_cuda=True)
+    meta = get_runtime_metadata()
+    print(
+        f"[*] Runtime: env={meta['env_name']} | device={meta['device_type']} "
+        f"| gpu={meta['gpu_name']} | git={meta['git_commit_sha']}"
+    )
+    get_torch_device(prefer_cuda=True)
     log_vram_usage()
 
     # 1. Load Dataset (DEAM as Primary Dataset)
     deam_dir = args.deam_path or get_default_deam_path()
     if args.use_deam and os.path.exists(deam_dir):
         print(f"[*] Loading Primary Dataset: DEAM from {deam_dir}...")
-        df_raw, audio_cols = load_or_generate_deam_dataset(deam_root=deam_dir, random_state=42)
-        dataset_name = "DEAM (1,802 Tracks)"
-    else:
-        print(f"[*] Generating synthetic dataset (1,500 tracks)...")
+        df_raw, audio_cols = load_or_generate_deam_dataset(
+            deam_root=deam_dir,
+            features_csv_path=args.features_csv,
+            random_state=42,
+            allow_synthetic=args.allow_synthetic,
+        )
+        is_synthetic = bool(df_raw.attrs.get("is_synthetic_audio", False))
+        dataset_name = (
+            "DEAM (Real V-A + SYNTHETIC AUDIO DRY-RUN)"
+            if is_synthetic
+            else "DEAM (1,802 Tracks, Real Audio)"
+        )
+    elif args.allow_synthetic:
+        print("[WARNING] DEAM directory not found; generating full synthetic dataset (--allow-synthetic).")
         df_raw, audio_cols = generate_synthetic_dataset(n_samples=1500, random_state=42)
-        dataset_name = "Synthetic Baseline"
+        dataset_name = "Synthetic Baseline (DRY-RUN)"
+    else:
+        raise FileNotFoundError(
+            f"DEAM directory not found at: {deam_dir}. "
+            "Set DEAM_ROOT or pass --deam_path (or --allow-synthetic for dry-runs only)."
+        )
 
     print(f"[+] Active Dataset: {dataset_name} | Total Tracks: {len(df_raw)} | Audio Features: {len(audio_cols)}")
 
