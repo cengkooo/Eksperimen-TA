@@ -69,49 +69,28 @@ if torch.cuda.is_available():
 ```
 
 ### Sel 2: Sinkronisasi Kode via GitHub
-Selalu tarik kode terbaru dari repo resmi (`https://github.com/cengkooo/Eksperimen-TA.git`) dan cetak hash commit aktif:
-
-```bash
-%cd /content
-if [ ! -d "Eksperimen-TA" ]; then
-    git clone https://github.com/cengkooo/Eksperimen-TA.git
-fi
-%cd /content/Eksperimen-TA
-!git pull --ff-only
-!git rev-parse --short HEAD
-```
+Selalu tarik kode terbaru dari repo publik resmi (`https://github.com/cengkooo/Eksperimen-TA.git`) dan cetak hash commit aktif. Jangan menggunakan `%cd "{REPO_DIR}"` di dalam IPython; gunakan `os.chdir(REPO_DIR)` dan helper `run_cmd()` berbasis `subprocess` agar exit code error langsung menghentikan `Run All`.
 
 ### Sel 3: Instalasi Paket Ringan Tambahan (Tanpa Mengubah PyTorch)
 ```bash
-!apt-get -qq update && apt-get -qq install -y ffmpeg
-!pip install -q librosa soundfile wandb pyyaml pydantic-settings python-dotenv pyarrow joblib pingouin seaborn rich
+apt-get -qq update && apt-get -qq install -y ffmpeg
+python -m pip install -q --upgrade "gdown>=5.2" librosa soundfile numba pingouin wandb pyyaml pydantic-settings python-dotenv pyarrow joblib seaborn rich tqdm pytest
 ```
 
-### Sel 4: Persiapan Dataset DEAM ke SSD Sementara (`/content/local_data/`)
-> **Status faktual Google Drive saat ini (27 Des 2026):** folder `G:\My Drive\Tugas Akhir\04_DATASET_DAN_FITUR\DEAM\` **belum berisi `DEAM.zip`** (baru berisi folder ter-ekstrak `DEAM_Annotations/` dan `DEAM_audio/`). Unggah `src/data/raw/DEAM.zip` (`1.322,3 MB`) satu kali ke Drive agar ekstraksi di Colab cepat.
+### Sel 4: Persiapan Dataset DEAM ke SSD Sementara (`/content/local_data/DEAM`)
+> **Status faktual Google Drive (29 Des 2026):** `G:\My Drive\Tugas Akhir\04_DATASET_DAN_FITUR\DEAM.zip` sudah tersedia (`1,97 GB`, File ID `1iRwIFBwCChfRGdBA2fjfxoRGqJXC6l03`, **tanpa prefix folder `DEAM/`**). Folder `04_DATASET_DAN_FITUR\DEAM\` juga ada, tetapi ekstraksi dari satu arsip `DEAM.zip` ke `/content/local_data/DEAM/` jauh lebih cepat daripada membaca 1.802 MP3 dari Drive mount.
 
-- **Opsi cepat (direkomendasikan):** setelah `DEAM.zip` ada di Drive, mount Drive lalu ekstrak ke `/content/local_data/DEAM`:
+- Jika fallback ke `gdown`, gunakan sintaks `gdown >= 5.0` **tanpa flag `--id`**:
   ```bash
-  !mkdir -p /content/local_data
-  !unzip -q -n "/content/drive/MyDrive/Tugas Akhir/04_DATASET_DAN_FITUR/DEAM.zip" -d /content/local_data/
+  gdown 1iRwIFBwCChfRGdBA2fjfxoRGqJXC6l03 -O /content/local_data/DEAM.zip
   ```
-- **Fallback bila hanya folder Drive yang tersedia:** salin folder `DEAM_Annotations/` dan `DEAM_audio/` ke `/content/local_data/DEAM` (hindari membaca 1.802 MP3 langsung dari `/content/drive/MyDrive/...` karena lambat dan rawan timeout).
-- Setel `os.environ["DEAM_ROOT"] = "/content/local_data/DEAM"` dan pastikan terdapat **1.802 berkas MP3** serta 4 berkas CSV di `DEAM_Annotations/annotations/annotations averaged per song/`.
+- Ekstrak ke `/content/local_data/DEAM`, setel `os.environ["DEAM_ROOT"] = "/content/local_data/DEAM"`, lalu pastikan terdapat **1.802 berkas MP3** dan 4 berkas CSV anotasi statis/dinamis.
 
-### Sel 5: Secret & Metadata W&B
+### Sel 5: Secret, Konektivitas, & Artifact W&B
 - Simpan `WANDB_API_KEY` di **Colab Secrets** (jangan pernah menuliskan API key langsung di dalam sel).
 - Target proyek: `entity="andryanoshevchenkolimbong-itera"`, `project="TA-123140205-KNN-GAUR-DEAM"`.
-- Metadata wajib yang dicatat pada tiap run: `env_name="colab"`, `device_type`, `gpu_name`, `torch_version`, `cuda_version`, `os_platform`, dan `git_commit_sha`.
-
-```python
-import os
-try:
-    from google.colab import userdata
-    os.environ["WANDB_API_KEY"] = userdata.get("WANDB_API_KEY")
-except Exception:
-    print("WANDB_API_KEY belum tersedia di Colab Secrets; gunakan mode offline/login manual bila perlu.")
-os.environ["ENV_NAME"] = "colab"
-```
+- Seluruh skrip (`analyze_intra_song.py`, `deam_extractor.py`, `run_baseline.py`, `run_quadrant_batch.py`, `run_trivial_baselines.py`) kini mendukung `--wandb-mode auto|online|offline|disabled`, `--wandb-group`, dan `--upload-artifacts` (termasuk `deam_extracted_features.csv` + `.sha256`).
+- Pada `colab_runner.ipynb`, `WANDB_MODE="auto"` memakai `online` bila `WANDB_API_KEY` valid, selain itu fallback ke `offline` tanpa berhenti di prompt `getpass`.
 
 ### Sel 6: Eksekusi via Subprocess Segar & Arsip Hasil
 - Jalankan skrip menggunakan **`!python ...`** (bukan `import` langsung di kernel) agar perubahan kode setelah `git pull` selalu terbaca tanpa restart kernel.
@@ -125,19 +104,20 @@ os.environ["ENV_NAME"] = "colab"
 
 ## 4. Aturan Kebersihan Git, VS Code & Lintas OS
 
-1. Jalankan `nbstripout src/notebooks/*.ipynb` (atau aktifkan hook `pre-commit`) sebelum commit agar output sel tidak mengotori repo.
-2. Jika `drive.mount` bermasalah lewat extension **Google Colab** di VS Code, buka notebook satu kali melalui browser Colab untuk autentikasi sesi awal, lalu kembali ke VS Code.
-3. Selalu gunakan `pathlib.Path` di kode Python dan line ending LF agar aman antara Windows (`redmibook-cpu`, `pc-5060ti`) dan Linux (Colab / CachyOS).
+1. Jalankan `nbstripout src/notebooks/*.ipynb` (atau aktifkan `pre-commit install` dari `.pre-commit-config.yaml`) sebelum commit agar output sel dan metadata kernel tidak mengotori repo.
+2. **Batasan ekstensi VS Code `google.colab-0.9.7`:** `userdata.get()` tidak didukung di VS Code dan `drive.mount()` / websocket proxy (`*.colab.dev`) rawan `ECONNRESET`. Untuk `Run All` penuh (terutama ekstraksi 1.802 MP3), jalankan langsung di **Google Colab Web** (`colab.research.google.com`).
+3. **Sinkronisasi kode via Google Drive vs GitHub:** Jangan menaruh folder `.git` di Google Drive lintas Windows dan Linux. Bila tetap ingin mengedit di VS Code dan menjalankan di Colab Web tanpa selalu `git push`, hanya salin folder kode (`code/`, `src/models/`, `src/configs/`) tanpa `.git` ke Drive, lalu salin ke `/content/work` saat sesi Colab mulai. Untuk reproduksibilitas Bab IV, jalur utama tetap **GitHub (`git push` / `git pull`)**.
+4. Selalu gunakan `pathlib.Path` di kode Python dan line ending LF agar aman antara Windows (`redmibook-cpu`, `pc-5060ti`) dan Linux (Colab / CachyOS).
 
 ---
 
 ## 5. Checklist Sebelum Menekan `Run All` di Colab
 
-- [ ] Perubahan kode terbaru sudah di-`git push` ke `Eksperimen-TA`.
-- [ ] Kernel VS Code sudah mengarah ke **GPU Colab** (bukan CPU lokal).
-- [ ] `DEAM.zip` sudah tersedia di Drive (atau fallback salin folder sudah disiapkan).
-- [ ] `WANDB_API_KEY` sudah tersimpan di Colab Secrets.
-- [ ] Jalur simpan permanen hasil run (W&B dan/atau Drive) sudah aktif.
+- [ ] Perubahan kode terbaru sudah di-`git push` ke `Eksperimen-TA` (repo publik).
+- [ ] Runtime **Google Colab Web** sudah diset ke **T4 GPU High-RAM** (atau **CPU High-RAM**).
+- [ ] `DEAM.zip` (`1iRwIFBwCChfRGdBA2fjfxoRGqJXC6l03`) tersedia di `MyDrive/Tugas Akhir/04_DATASET_DAN_FITUR/DEAM.zip`.
+- [ ] `WANDB_API_KEY` sudah tersimpan di **Colab Secrets** dengan toggle *Notebook access* aktif.
+- [ ] Jalur simpan permanen hasil run (`W&B` + `wandb.Artifact` dan backup Drive) aktif.
 
 ---
 
@@ -145,7 +125,7 @@ os.environ["ENV_NAME"] = "colab"
 
 | Berkas | Status | Fungsi |
 | :--- | :--- | :--- |
-| `colab_runner.ipynb` | Belum dibuat | Launcher tipis eksekusi eksperimen di Google Colab GPU dari VS Code |
+| `colab_runner.ipynb` | Aktif (10 sel idempotent) | Launcher tipis fail-fast untuk ekstraksi paralel DEAM, baseline Gaur, batch 810, trivial baselines, W&B + Artifacts, dan arsip Drive |
 
 ---
 

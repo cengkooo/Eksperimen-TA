@@ -54,6 +54,13 @@ from src.models.baseline_gaur.utils_cuda import (
     get_torch_device,
     log_vram_usage,
 )
+from src.models.baseline_gaur.wandb_utils import (
+    compute_sha256,
+    finish_wandb_run,
+    init_wandb_run,
+    log_dataframe_table,
+    log_file_artifact,
+)
 
 
 def run_batch_quadrant_experiments(
@@ -68,6 +75,10 @@ def run_batch_quadrant_experiments(
     n_pca: int = 12,
     iqr_mult: float = 5.5,
     random_state: int = 42,
+    wandb_mode: str = "disabled",
+    wandb_group: str | None = None,
+    wandb_run_name: str | None = None,
+    upload_artifacts: bool = False,
 ):
     print("=" * 75)
     print(" BATCH QUADRANT EXPERIMENTS ON DEAM DATASET (GAUR 2023 BASELINE)")
@@ -126,14 +137,14 @@ def run_batch_quadrant_experiments(
                         try:
                             s_start = dataset.get_song_in_quadrant(q_start, seed=seed)
                             s_dest = dataset.get_song_in_quadrant(q_dest, seed=seed + 999)
-                            
+
                             p_df = generator.generate_playlist(
                                 start_track_id=s_start['track_id'],
                                 dest_track_id=s_dest['track_id'],
                                 playlist_length=length
                             )
                             eval_res = evaluate_playlist(p_df, audio_feature_cols=pca_cols)
-                            
+
                             records.append({
                                 'Route': route_name,
                                 'Start_Quadrant': q_start,
@@ -175,6 +186,8 @@ def run_batch_quadrant_experiments(
     print(grouped.to_string(index=False))
 
     # Paired Wilcoxon signed-rank test across distance metrics (paired by Route, K, N, Trial)
+    stats_df = pd.DataFrame()
+    stats_path = os.path.join(os.path.dirname(output_csv), "batch_wilcoxon_metrics_deam.csv")
     try:
         from scipy.stats import wilcoxon
 
@@ -203,13 +216,66 @@ def run_batch_quadrant_experiments(
                 })
         if stat_records:
             stats_df = pd.DataFrame(stat_records)
-            stats_path = os.path.join(os.path.dirname(output_csv), "batch_wilcoxon_metrics_deam.csv")
             stats_df.to_csv(stats_path, index=False)
             print("\n=== PAIRED WILCOXON SIGNED-RANK TEST (SMOOTHNESS PCC) ===")
             print(stats_df.to_string(index=False))
             print(f"[+] Saved Wilcoxon summary to: {stats_path}")
     except Exception as exc:
         print(f"[WARN] Could not compute Wilcoxon summary: {exc}")
+
+    # Optional Weights & Biases logging
+    features_csv_used = df_raw.attrs.get("features_csv_path")
+    features_sha256 = compute_sha256(features_csv_used) if features_csv_used else None
+    run, _ = init_wandb_run(
+        job_type="baseline-quadrant-batch",
+        mode=wandb_mode,
+        group=wandb_group,
+        run_name=wandb_run_name,
+        config={
+            "feature_source": df_raw.attrs.get("feature_source", "unknown"),
+            "is_synthetic_audio": bool(df_raw.attrs.get("is_synthetic_audio", False)),
+            "features_csv_sha256": features_sha256,
+            "n_trials": n_trials,
+            "k_values": k_options,
+            "n_values": n_options,
+            "metrics": metrics_options,
+            "n_pca": n_pca,
+            "iqr_mult": iqr_mult,
+            "random_state": random_state,
+            "total_evaluations": int(len(results_df)),
+        },
+        tags=["baseline-gaur", "quadrant-batch"],
+    )
+    if run is not None:
+        metric_summary = (
+            results_df.groupby("Distance_Metric")[["Smoothness_PCC", "Evenness_VA_Var", "Evenness_Audio_Var"]]
+            .mean()
+            .to_dict(orient="index")
+        )
+        payload: dict[str, float] = {"batch/rows": float(len(results_df))}
+        for metric_name, vals in metric_summary.items():
+            payload[f"batch/{metric_name}/smoothness_pcc_mean"] = float(vals["Smoothness_PCC"])
+            payload[f"batch/{metric_name}/evenness_va_var_mean"] = float(vals["Evenness_VA_Var"])
+            payload[f"batch/{metric_name}/evenness_audio_var_mean"] = float(vals["Evenness_Audio_Var"])
+        run.log(payload)
+        log_dataframe_table(run, "tables/batch_summary_by_route_metric", grouped)
+        if not stats_df.empty:
+            log_dataframe_table(run, "tables/batch_wilcoxon_metrics_deam", stats_df)
+        if upload_artifacts:
+            artifact_paths = [output_csv]
+            if not stats_df.empty and os.path.exists(stats_path):
+                artifact_paths.append(stats_path)
+            log_file_artifact(
+                run,
+                name="baseline-quadrant-batch-results",
+                artifact_type="evaluation",
+                paths=artifact_paths,
+                metadata={
+                    "features_csv_sha256": features_sha256,
+                    "total_evaluations": int(len(results_df)),
+                },
+            )
+        finish_wandb_run(run)
 
 
 if __name__ == '__main__':
@@ -225,6 +291,10 @@ if __name__ == '__main__':
     parser.add_argument("--random-state", type=int, default=42, help="Random state (default: 42)")
     parser.add_argument("--output", type=str, default=None, help="Output CSV path")
     parser.add_argument("--allow-synthetic", action="store_true", help="Allow synthetic audio features for dry-runs")
+    parser.add_argument("--wandb-mode", choices=["auto", "online", "offline", "disabled"], default="disabled", help="W&B logging mode (default: disabled)")
+    parser.add_argument("--wandb-group", type=str, default=None, help="Optional W&B run group")
+    parser.add_argument("--wandb-run-name", type=str, default=None, help="Optional W&B run name")
+    parser.add_argument("--upload-artifacts", action="store_true", help="Upload batch CSV outputs as W&B Artifacts")
     args = parser.parse_args()
     run_batch_quadrant_experiments(
         n_trials=args.n_trials,
@@ -238,4 +308,8 @@ if __name__ == '__main__':
         n_pca=args.n_pca,
         iqr_mult=args.iqr_mult,
         random_state=args.random_state,
+        wandb_mode=args.wandb_mode,
+        wandb_group=args.wandb_group,
+        wandb_run_name=args.wandb_run_name,
+        upload_artifacts=args.upload_artifacts,
     )

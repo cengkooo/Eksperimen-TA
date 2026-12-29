@@ -7,24 +7,77 @@ Menghasilkan metrik statistik keras untuk membuktikan urgensi pemodelan Dynamic 
 dibandingkan representasi titik statis (static-point matching).
 """
 
-import os
+import argparse
 import json
+import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
-def main():
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    exp_root = os.path.abspath(os.path.join(base_dir, ".."))
-    deam_dir = os.path.join(exp_root, "src", "data", "raw", "DEAM", "DEAM_Annotations", "annotations", "annotations averaged per song", "dynamic (per second annotations)")
-    
-    v_path = os.path.join(deam_dir, "valence.csv")
-    a_path = os.path.join(deam_dir, "arousal.csv")
-    
-    if not os.path.exists(v_path) or not os.path.exists(a_path):
-        print(f"[ERROR] Berkas anotasi tidak ditemukan di {deam_dir}")
-        return
+EXP_ROOT = Path(__file__).resolve().parents[1]
+if str(EXP_ROOT) not in sys.path:
+    sys.path.insert(0, str(EXP_ROOT))
 
-    print("[*] Memuat anotasi dinamis DEAM 2 Hz (1.802 lagu)...")
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(EXP_ROOT / ".env")
+except ImportError:
+    pass
+
+from src.models.baseline_gaur.deam_loader import get_default_deam_path
+from src.models.baseline_gaur.wandb_utils import (
+    finish_wandb_run,
+    init_wandb_run,
+    log_file_artifact,
+)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Analyze DEAM 2 Hz intra-song emotional dynamics.")
+    parser.add_argument(
+        "--deam-root",
+        type=str,
+        default=None,
+        help="Path to DEAM root directory (fallback: DEAM_ROOT env var, then repo default)",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=None,
+        help="Output JSON path (default: results/tables/deam_intra_song_stats.json)",
+    )
+    parser.add_argument(
+        "--wandb-mode",
+        choices=["auto", "online", "offline", "disabled"],
+        default="disabled",
+        help="W&B logging mode (default: disabled)",
+    )
+    parser.add_argument("--wandb-group", type=str, default=None, help="Optional W&B run group")
+    parser.add_argument("--wandb-run-name", type=str, default=None, help="Optional W&B run name")
+    parser.add_argument("--upload-artifacts", action="store_true", help="Upload output JSON as W&B Artifact")
+    args = parser.parse_args()
+
+    deam_root = Path(args.deam_root) if args.deam_root else Path(get_default_deam_path())
+    deam_dir = (
+        deam_root
+        / "DEAM_Annotations"
+        / "annotations"
+        / "annotations averaged per song"
+        / "dynamic (per second annotations)"
+    )
+
+    v_path = deam_dir / "valence.csv"
+    a_path = deam_dir / "arousal.csv"
+
+    if not v_path.exists() or not a_path.exists():
+        raise FileNotFoundError(
+            f"Berkas anotasi dinamis DEAM tidak ditemukan di: {deam_dir}. "
+            "Setel env DEAM_ROOT atau kirim --deam-root."
+        )
+
+    print(f"[*] Memuat anotasi dinamis DEAM 2 Hz dari: {deam_dir}")
     v_df = pd.read_csv(v_path)
     a_df = pd.read_csv(a_path)
 
@@ -96,21 +149,61 @@ def main():
         }
     }
 
-    out_dir = os.path.join(exp_root, "results", "tables")
-    os.makedirs(out_dir, exist_ok=True)
-    out_json = os.path.join(out_dir, "deam_intra_song_stats.json")
-    with open(out_json, "w", encoding="utf-8") as f:
+    out_json = (
+        Path(args.output)
+        if args.output
+        else EXP_ROOT / "results" / "tables" / "deam_intra_song_stats.json"
+    )
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    with out_json.open("w", encoding="utf-8") as f:
         json.dump(results, f, indent=4)
 
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print(" [HASIL ANALISIS EMPIRIS DINAMIKA INTRA-LAGU DEAM] ")
-    print("="*60)
+    print("=" * 60)
     print(f"Total Lagu Dianalisis       : {results['total_songs']} lagu")
-    print(f"Rata-rata Rentang V (Max-Min): {results['metrics']['mean_intra_song_v_range']:.4f} (Maks: {results['metrics']['max_intra_song_v_range']:.4f})")
-    print(f"Rata-rata Rentang A (Max-Min): {results['metrics']['mean_intra_song_a_range']:.4f} (Maks: {results['metrics']['max_intra_song_a_range']:.4f})")
-    print(f"Rata-rata Pergeseran Awal->Akhir: {results['metrics']['mean_euclidean_displacement']:.4f} (Maks: {results['metrics']['max_euclidean_displacement']:.4f})")
-    print(f"Lagu Berpindah Kuadran      : {results['metrics']['quadrant_crossing_songs_count']} / {results['total_songs']} ({results['metrics']['quadrant_crossing_percentage']:.2f}%)")
-    print(f"[✔] Statistik tersimpan di: {out_json}\n")
+    print(
+        f"Rata-rata Rentang V (Max-Min): {results['metrics']['mean_intra_song_v_range']:.4f} "
+        f"(Maks: {results['metrics']['max_intra_song_v_range']:.4f})"
+    )
+    print(
+        f"Rata-rata Rentang A (Max-Min): {results['metrics']['mean_intra_song_a_range']:.4f} "
+        f"(Maks: {results['metrics']['max_intra_song_a_range']:.4f})"
+    )
+    print(
+        f"Rata-rata Pergeseran Awal->Akhir: {results['metrics']['mean_euclidean_displacement']:.4f} "
+        f"(Maks: {results['metrics']['max_euclidean_displacement']:.4f})"
+    )
+    print(
+        f"Lagu Berpindah Kuadran      : {results['metrics']['quadrant_crossing_songs_count']} / "
+        f"{results['total_songs']} ({results['metrics']['quadrant_crossing_percentage']:.2f}%)"
+    )
+    print(f"[OK] Statistik tersimpan di: {out_json}\n")
+
+    run, _ = init_wandb_run(
+        job_type="intra-song-eda",
+        mode=args.wandb_mode,
+        group=args.wandb_group,
+        run_name=args.wandb_run_name,
+        config={
+            "dataset": results["dataset"],
+            "total_songs": results["total_songs"],
+            "sampling_rate_hz": results["sampling_rate_hz"],
+            "analyzed_time_window": results["analyzed_time_window"],
+        },
+        tags=["deam", "eda"],
+    )
+    if run is not None:
+        run.log({f"deam_eda/{k}": v for k, v in results["metrics"].items()})
+        if args.upload_artifacts:
+            log_file_artifact(
+                run,
+                name="deam-intra-song-stats",
+                artifact_type="analysis",
+                paths=[out_json],
+                metadata=results["metrics"],
+            )
+        finish_wandb_run(run)
 
 if __name__ == "__main__":
     main()

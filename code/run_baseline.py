@@ -50,6 +50,14 @@ from src.models.baseline_gaur.utils_cuda import (
     get_torch_device,
     log_vram_usage,
 )
+from src.models.baseline_gaur.wandb_utils import (
+    compute_sha256,
+    finish_wandb_run,
+    init_wandb_run,
+    log_dataframe_table,
+    log_file_artifact,
+    log_image_file,
+)
 
 
 def plot_playlist_trajectory(playlist_dfs: dict, save_path: str, dataset_label: str = "DEAM"):
@@ -57,13 +65,13 @@ def plot_playlist_trajectory(playlist_dfs: dict, save_path: str, dataset_label: 
     plt.figure(figsize=(8, 8))
     plt.axhline(0, color='gray', linestyle='--', alpha=0.5)
     plt.axvline(0, color='gray', linestyle='--', alpha=0.5)
-    
+
     # Quadrant labels
     plt.text(0.5, 0.85, 'Q1: Happy / Exuberant', fontsize=11, color='green', ha='center', weight='bold')
     plt.text(-0.5, 0.85, 'Q2: Angry / Anxious', fontsize=11, color='red', ha='center', weight='bold')
     plt.text(-0.5, -0.85, 'Q3: Sad / Depressed', fontsize=11, color='blue', ha='center', weight='bold')
     plt.text(0.5, -0.85, 'Q4: Calm / Relaxed', fontsize=11, color='teal', ha='center', weight='bold')
-    
+
     markers = ['o-', 's--', '^:']
     for idx, (label, df) in enumerate(playlist_dfs.items()):
         marker = markers[idx % len(markers)]
@@ -71,7 +79,7 @@ def plot_playlist_trajectory(playlist_dfs: dict, save_path: str, dataset_label: 
         # Highlight start and end
         plt.scatter(df.iloc[0]['valence'], df.iloc[0]['arousal'], color='black', s=120, zorder=5)
         plt.scatter(df.iloc[-1]['valence'], df.iloc[-1]['arousal'], color='gold', edgecolor='black', s=150, zorder=5)
-        
+
     plt.title(f"Baseline Gaur (2023): Mood-Dynamic Playlist on {dataset_label}\n2D Emotion Space Traversal", fontsize=12, weight='bold')
     plt.xlabel("Valence (Negative -> Positive)", fontsize=11)
     plt.ylabel("Arousal (Calm -> Energetic)", fontsize=11)
@@ -100,6 +108,10 @@ def main():
     parser.add_argument('--features-csv', type=str, default=None, help="Optional path to extracted DEAM acoustic features CSV")
     parser.add_argument('--allow-synthetic', action='store_true', help="Allow synthetic audio features strictly for pipeline dry-runs")
     parser.add_argument('--output_dir', type=str, default=None, help="Output directory for results and plots")
+    parser.add_argument('--wandb-mode', choices=['auto', 'online', 'offline', 'disabled'], default='disabled', help="W&B logging mode (default: disabled)")
+    parser.add_argument('--wandb-group', type=str, default=None, help="Optional W&B run group")
+    parser.add_argument('--wandb-run-name', type=str, default=None, help="Optional W&B run name")
+    parser.add_argument('--upload-artifacts', action='store_true', help="Upload CSV/PNG outputs as W&B Artifacts")
     args = parser.parse_args()
 
     out_dir = args.output_dir or os.path.join(exp_root, "results")
@@ -189,7 +201,7 @@ def main():
             playlist_length=args.playlist_length
         )
         playlist_dict[f"Stage 2: {metric.capitalize()}"] = playlist_df
-        
+
         # Calculate Gaur's Evaluation Metrics
         eval_metrics = evaluate_playlist(playlist_df, audio_feature_cols=pca_cols)
         results_summary.append({
@@ -210,15 +222,68 @@ def main():
     summary_df.to_csv(summary_path, index=False)
     print(f"\n[+] Saved metrics comparison table to: {summary_path}")
 
-    # Save detailed playlist for winning metric (Cosine)
-    winning_df = playlist_dict["Stage 2: Cosine"]
-    winning_path = os.path.join(playlists_dir, "baseline_cosine_deam_playlist.csv")
+    # Save detailed playlist for primary metric (prefer Cosine when available)
+    preferred_key = "Stage 2: Cosine" if "Stage 2: Cosine" in playlist_dict else next(iter(playlist_dict))
+    winning_df = playlist_dict[preferred_key]
+    slug = preferred_key.split(": ", 1)[-1].lower()
+    winning_path = os.path.join(playlists_dir, f"baseline_{slug}_deam_playlist.csv")
     winning_df.to_csv(winning_path, index=False)
-    print(f"[+] Saved baseline Cosine playlist (length {len(winning_df)}) to: {winning_path}")
+    print(f"[+] Saved baseline {preferred_key} playlist (length {len(winning_df)}) to: {winning_path}")
 
     # 6. Plot and save trajectory visualization
     plot_path = os.path.join(figures_dir, "baseline_deam_traversal_plot.png")
     plot_playlist_trajectory(playlist_dict, plot_path, dataset_label="DEAM Dataset")
+
+    # 7. Optional Weights & Biases logging
+    features_csv_used = df_raw.attrs.get("features_csv_path")
+    features_sha256 = compute_sha256(features_csv_used) if features_csv_used else None
+    run, _ = init_wandb_run(
+        job_type="baseline-single-run",
+        mode=args.wandb_mode,
+        group=args.wandb_group,
+        run_name=args.wandb_run_name,
+        config={
+            "dataset": dataset_name,
+            "feature_source": df_raw.attrs.get("feature_source", "synthetic_full"),
+            "is_synthetic_audio": bool(df_raw.attrs.get("is_synthetic_audio", False)),
+            "features_csv_sha256": features_sha256,
+            "k_neighbors": args.k_neighbors,
+            "playlist_length": args.playlist_length,
+            "n_pca": args.n_pca,
+            "iqr_mult": args.iqr_mult,
+            "metrics": args.metrics,
+            "seed_start": args.seed_start,
+            "seed_dest": args.seed_dest,
+            "random_state": args.random_state,
+            "pca_explained_variance_cum": float(np.sum(var_exp)),
+        },
+        tags=["baseline-gaur", "single-run"],
+    )
+    if run is not None:
+        log_payload = {"pca/explained_variance_cum": float(np.sum(var_exp))}
+        for row in results_summary:
+            m_key = row["Metric"].lower()
+            log_payload[f"{m_key}/smoothness_pcc"] = float(row["Smoothness (PCC)"])
+            log_payload[f"{m_key}/evenness_va_var"] = float(row["Evenness V-A Var"])
+            log_payload[f"{m_key}/evenness_audio_var"] = float(row["Evenness Audio Var"])
+            log_payload[f"{m_key}/mean_va_step"] = float(row["Mean V-A Step"])
+            log_payload[f"{m_key}/mean_audio_step"] = float(row["Mean Audio Step"])
+        run.log(log_payload)
+        log_dataframe_table(run, "tables/metrics_comparison_deam", summary_df)
+        log_dataframe_table(run, "tables/selected_playlist", winning_df)
+        log_image_file(run, "figures/baseline_deam_traversal_plot", plot_path)
+        if args.upload_artifacts:
+            log_file_artifact(
+                run,
+                name="baseline-single-run-results",
+                artifact_type="evaluation",
+                paths=[summary_path, winning_path, plot_path],
+                metadata={
+                    "features_csv_sha256": features_sha256,
+                    "feature_source": df_raw.attrs.get("feature_source", "synthetic_full"),
+                },
+            )
+        finish_wandb_run(run)
 
     print("\n[V] DEAM Baseline experiment execution completed successfully!")
     print("=" * 75)

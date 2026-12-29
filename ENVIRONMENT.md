@@ -15,7 +15,7 @@ Dokumen ini menjelaskan spesifikasi **environment** dan **tech stack** yang digu
 | **`redmibook-cpu`** | Laptop RedmiBook 15 (i3-1115G4, CPU) | **Terpasang & terverifikasi** (tanpa `torch` CPU) | Penulisan kode di VS Code, lint `ruff`, uji unit `pytest`, dan dry-run CPU ringan |
 | **`asus-3070ti`** | Laptop Asus RTX 3070 Ti | **Terencana** (belum diverifikasi di mesin ini) | Eksekusi lokal saat mobile, uji batch menengah, dan verifikasi CUDA (`cu128`) |
 | **`pc-5060ti`** | PC RTX 5060 Ti | **Terencana** (belum diverifikasi di mesin ini) | Mesin komputasi utama untuk ekstraksi paralel 1.802 MP3 dan tabel perbandingan final Bab IV |
-| **`colab`** | Google Colab GPU (via VS Code) | **Terencana** (launcher notebook belum dibuat) | Cadangan GPU cloud saat bekerja dari `redmibook-cpu` |
+| **`colab`** | Google Colab Web (T4 GPU High-RAM / CPU High-RAM) | **Siap pakai (`colab_runner.ipynb`, 10 sel idempotent)** | Runtime cloud via browser Colab Web (ekstensi VS Code `google.colab-0.9.7` rawan `ECONNRESET` dan tidak mendukung `userdata.get`) |
 
 ### Spesifikasi aktual mesin aktif (`redmibook-cpu`)
 
@@ -241,10 +241,12 @@ Bagian berikut dapat diadaptasi langsung ke subbab *Perangkat Keras dan Perangka
 
 Checklist ini mencatat item dari [PLAN-ENVIRONMENT.md](PLAN-ENVIRONMENT.md) yang **sengaja belum dikerjakan** pada sesi setup `redmibook-cpu`:
 
-- [ ] Isi `WANDB_API_KEY` asli di [EXPERIMENT/.env](.env) saat siap sinkronisasi run ke W&B.
+- [x] Buat `pyproject.toml` di root `Eksperimen/` dengan extra `cpu`/`cuda` (`cu128`)/`dev` dan `.pre-commit-config.yaml` (`nbstripout` + `ruff`).
+- [x] Buat notebook launcher tipis `colab_runner.ipynb` (10 sel idempotent, fail-fast, paralel `joblib` + checkpoint, integrasi penuh W&B + Artifacts).
+- [ ] Isi/verifikasi `WANDB_API_KEY` asli di Colab Secrets (lokal `.env` sudah terisi dan di-ignore Git).
 - [ ] Pasang `torch` dan `torchaudio` (`cpu` bila diperlukan di laptop ini; `cu128` di `asus-3070ti` dan `pc-5060ti`).
 - [ ] Verifikasi & isi spesifikasi aktual mesin `asus-3070ti` (termasuk konfirmasi Windows vs CachyOS Linux) serta `pc-5060ti`.
-- [ ] Buat notebook launcher tipis `colab_runner.ipynb` dan uji koneksi kernel Colab dari VS Code.
-- [ ] Ekstrak fitur audio asli 1.802 MP3 ke `data/processed/deam_extracted_features.csv` (atau `.parquet`) sebelum angka eksperimen masuk ke laporan.
-- [ ] Terapkan perbaikan prasyarat kode yang tercantum di `PLAN-ENVIRONMENT.md` (matikan fallback sintetis diam-diam di `deam_loader.py` dan `deam_extractor.py`, hapus label hardcoded GPU di `utils_cuda.py`, perbarui `wandb-set-up.py`, serta tambahkan `env`/`wandb/` ke `baseline_gaur/.gitignore`).
+- [ ] Jalankan ekstraksi fitur audio asli 1.802 MP3 di Colab Web / `pc-5060ti` ke `src/data/processed/deam_extracted_features.csv` + `.sha256` sebelum angka eksperimen masuk ke laporan.
+- [ ] Aktifkan `pre-commit install` di mesin lokal agar output `.ipynb` otomatis dibersihkan sebelum commit Git.
+- [x] Terapkan perbaikan prasyarat kode (matikan fallback sintetis diam-diam di `deam_loader.py` dan `deam_extractor.py`, hapus label hardcoded GPU di `utils_cuda.py`, integrasikan W&B di seluruh CLI).
 - [ ] Satukan struktur Git/workspace antara `baseline_gaur` dan `proposed_trajectory` untuk kesiapan Open Data pasca-sidang (maksimal 30 hari setelah lulus).

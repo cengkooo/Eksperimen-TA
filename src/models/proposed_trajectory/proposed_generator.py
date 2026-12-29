@@ -7,12 +7,14 @@ re-ranking. Supports `trajectory_filter=False` for ablation studies.
 """
 
 from typing import Dict, List
+
 import numpy as np
 import pandas as pd
 
 from src.models.baseline_gaur.dataset import SongDatasetClass
 from src.models.baseline_gaur.stage1_knn import calculate_target_waypoint, query_stage1_knn
 from src.models.baseline_gaur.stage2_selector import select_best_candidate
+
 from .trajectory_alignment import composite_rerank_score
 
 
@@ -109,10 +111,11 @@ class TrajectoryAlignedPlaylistGenerator:
             last_song = playlist_tracks[-1]
             s_last_va = np.array([last_song["valence"], last_song["arousal"]], dtype=np.float64)
 
+            # last_song sits at index (current_step - 1); destination sits at index (playlist_length - 1).
             target_va = calculate_target_waypoint(
                 s_last_va=s_last_va,
                 s_dest_va=s_dest_va,
-                current_step=current_step,
+                current_step=current_step - 1,
                 total_steps=playlist_length - 1,
             )
             candidates = query_stage1_knn(

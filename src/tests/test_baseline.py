@@ -40,6 +40,10 @@ from src.models.baseline_gaur.stage1_knn import (
 )
 from src.models.baseline_gaur.stage2_selector import calculate_audio_distance
 from src.models.baseline_gaur.utils_cuda import get_runtime_metadata
+from src.models.baseline_gaur.wandb_utils import compute_sha256, resolve_wandb_mode
+from src.models.proposed_trajectory.proposed_generator import (
+    TrajectoryAlignedPlaylistGenerator,
+)
 
 
 class TestBaselineGaurPipeline(unittest.TestCase):
@@ -52,11 +56,11 @@ class TestBaselineGaurPipeline(unittest.TestCase):
             random_state=42,
             allow_synthetic=True,  # pipeline unit test only; not for experiment results
         )
-        
+
         # Fit preprocessor
         cls.preprocessor = GaurPreprocessor(n_pca_components=12, iqr_multiplier=5.5, n_bins=20)
         cls.df_clean, cls.pca_cols = cls.preprocessor.fit_transform(cls.df_raw, cls.audio_cols)
-        
+
         # Build dataset container
         cls.dataset = SongDatasetClass(df=cls.df_clean, audio_feature_cols=cls.pca_cols)
 
@@ -64,7 +68,7 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         """Verifies that DEAM dataset loads exactly 1,802 tracks with correct V-A scaling [-1, 1]."""
         self.assertEqual(len(self.df_raw), 1802, "DEAM dataset must contain exactly 1,802 songs.")
         self.assertTrue('valence' in self.df_raw.columns and 'arousal' in self.df_raw.columns)
-        
+
         # Check scale bounds
         min_v, max_v = self.df_raw['valence'].min(), self.df_raw['valence'].max()
         min_a, max_a = self.df_raw['arousal'].min(), self.df_raw['arousal'].max()
@@ -83,7 +87,7 @@ class TestBaselineGaurPipeline(unittest.TestCase):
     def test_03_kdtree_spatial_indexing(self):
         """Verifies KD-Tree build and Russell quadrant retrieval."""
         self.assertGreater(len(self.dataset.unique_coords), 1000, "Should have >1000 unique coordinates.")
-        
+
         # Test retrieval from all 4 quadrants
         for q in [1, 2, 3, 4]:
             song = self.dataset.get_song_in_quadrant(quadrant=q, seed=42)
@@ -116,10 +120,10 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         s_dest = self.dataset.get_song_in_quadrant(1, seed=2)
         visited = {s_start['track_id']}
         dest_id = s_dest['track_id']
-        
+
         target = np.array([0.0, 0.0])
         candidates = query_stage1_knn(self.dataset, target, k_neighbors=7, visited_track_ids=visited, dest_track_id=dest_id)
-        
+
         self.assertEqual(len(candidates), 7, "Stage 1 must return exactly K candidates.")
         self.assertNotIn(s_start['track_id'], candidates, "Start track must not be returned in candidates.")
         self.assertNotIn(dest_id, candidates, "Destination track must never be returned before step N.")
@@ -131,7 +135,7 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         # Identical direction: Cosine distance must be 0.0
         cos_dist = calculate_audio_distance(v1, v2, metric='cosine')
         self.assertAlmostEqual(cos_dist, 0.0, places=5)
-        
+
         # Euclidean distance between v1 and v2 is sqrt(12 * 1^2) = sqrt(12)
         euc_dist = calculate_audio_distance(v1, v2, metric='euclidean')
         self.assertAlmostEqual(euc_dist, np.sqrt(12), places=5)
@@ -140,11 +144,11 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         """Verifies complete end-to-end playlist output integrity (Length, Start, Dest, No Duplicates)."""
         s_start = self.dataset.get_song_in_quadrant(3, seed=10)
         s_dest = self.dataset.get_song_in_quadrant(1, seed=20)
-        
+
         length_n = 12
         generator = TwoStagePlaylistGenerator(self.dataset, k_neighbors=7, metric='cosine')
         p_df = generator.generate_playlist(s_start['track_id'], s_dest['track_id'], playlist_length=length_n)
-        
+
         # 1. Total length must be exactly N
         self.assertEqual(len(p_df), length_n, f"Playlist length must be exactly {length_n}")
         # 2. First song must be start track
@@ -160,9 +164,9 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         s_dest = self.dataset.get_song_in_quadrant(1, seed=200)
         generator = TwoStagePlaylistGenerator(self.dataset, k_neighbors=7, metric='cosine')
         p_df = generator.generate_playlist(s_start['track_id'], s_dest['track_id'], playlist_length=12)
-        
+
         metrics = evaluate_playlist(p_df, audio_feature_cols=self.pca_cols)
-        
+
         # Smoothness PCC must be in [0, 1]
         self.assertGreaterEqual(metrics['smoothness_va_pcc'], 0.0)
         self.assertLessEqual(metrics['smoothness_va_pcc'], 1.0)
@@ -248,6 +252,45 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         self.assertAlmostEqual(clipped["f1"].max(), high, places=6)
         self.assertAlmostEqual(clipped["f1"].min(), low, places=6)
         self.assertEqual(prep.iqr_bounds_, expected_bounds)
+
+    def test_13_wandb_mode_and_sha256(self):
+        """Verifies W&B auto fallback to offline without valid key and SHA-256 helper."""
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"WANDB_API_KEY": "your_wandb_api_key_here"}, clear=False):
+            self.assertEqual(resolve_wandb_mode("auto"), "offline")
+            with self.assertRaises(RuntimeError):
+                resolve_wandb_mode("online")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sample = Path(tmpdir) / "sample.csv"
+            sample.write_text("song_id,val\n1,2\n", encoding="utf-8")
+            digest = compute_sha256(sample)
+            self.assertEqual(len(digest), 64)
+
+    def test_14_proposed_generator_waypoint_no_off_by_one(self):
+        """Verifies proposed trajectory generator also passes last_song index (no off-by-one)."""
+        from unittest.mock import patch
+
+        recorded_calls = []
+        original_fn = calculate_target_waypoint
+
+        def spy_waypoint(s_last_va, s_dest_va, current_step, total_steps):
+            recorded_calls.append((current_step, total_steps, total_steps - current_step))
+            return original_fn(s_last_va, s_dest_va, current_step, total_steps)
+
+        s_start = self.dataset.get_song_in_quadrant(3, seed=11)
+        s_dest = self.dataset.get_song_in_quadrant(1, seed=22)
+        gen = TrajectoryAlignedPlaylistGenerator(
+            dataset=self.dataset, trajectories={}, k_neighbors=5, trajectory_filter=False
+        )
+
+        with patch("src.models.proposed_trajectory.proposed_generator.calculate_target_waypoint", side_effect=spy_waypoint):
+            p_df = gen.generate_playlist(s_start["track_id"], s_dest["track_id"], playlist_length=4)
+
+        self.assertEqual(len(p_df), 4)
+        self.assertEqual(recorded_calls, [(0, 3, 3), (1, 3, 2)])
 
 
 if __name__ == '__main__':

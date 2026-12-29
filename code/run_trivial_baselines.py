@@ -40,6 +40,13 @@ from src.models.baseline_gaur.stage1_knn import (
     query_stage1_knn,
 )
 from src.models.baseline_gaur.utils_cuda import get_runtime_metadata
+from src.models.baseline_gaur.wandb_utils import (
+    compute_sha256,
+    finish_wandb_run,
+    init_wandb_run,
+    log_dataframe_table,
+    log_file_artifact,
+)
 
 
 def _songs_to_dataframe(songs: list[dict], audio_cols: list[str]) -> pd.DataFrame:
@@ -145,6 +152,10 @@ def run_trivial_baselines(
     n_pca: int = 12,
     iqr_mult: float = 5.5,
     random_state: int = 42,
+    wandb_mode: str = "disabled",
+    wandb_group: str | None = None,
+    wandb_run_name: str | None = None,
+    upload_artifacts: bool = False,
 ) -> pd.DataFrame:
     meta = get_runtime_metadata()
     print(
@@ -224,6 +235,49 @@ def run_trivial_baselines(
     )
     print("\n=== TRIVIAL BASELINES SUMMARY ===")
     print(summary.to_string(index=False))
+
+    features_csv_used = df_raw.attrs.get("features_csv_path")
+    features_sha256 = compute_sha256(features_csv_used) if features_csv_used else None
+    run, _ = init_wandb_run(
+        job_type="trivial-baselines",
+        mode=wandb_mode,
+        group=wandb_group,
+        run_name=wandb_run_name,
+        config={
+            "feature_source": df_raw.attrs.get("feature_source", "unknown"),
+            "is_synthetic_audio": bool(df_raw.attrs.get("is_synthetic_audio", False)),
+            "features_csv_sha256": features_sha256,
+            "n_trials": n_trials,
+            "n_values": n_options,
+            "n_pca": n_pca,
+            "iqr_mult": iqr_mult,
+            "random_state": random_state,
+            "total_rows": int(len(results_df)),
+        },
+        tags=["baseline-gaur", "trivial-baselines"],
+    )
+    if run is not None:
+        means = results_df.groupby("Method")[["Smoothness_PCC", "Evenness_VA_Var", "Evenness_Audio_Var"]].mean()
+        payload: dict[str, float] = {"trivial/rows": float(len(results_df))}
+        for method_name, row in means.iterrows():
+            payload[f"trivial/{method_name}/smoothness_pcc_mean"] = float(row["Smoothness_PCC"])
+            payload[f"trivial/{method_name}/evenness_va_var_mean"] = float(row["Evenness_VA_Var"])
+            payload[f"trivial/{method_name}/evenness_audio_var_mean"] = float(row["Evenness_Audio_Var"])
+        run.log(payload)
+        log_dataframe_table(run, "tables/trivial_baselines_summary", summary)
+        if upload_artifacts:
+            log_file_artifact(
+                run,
+                name="trivial-baselines-results",
+                artifact_type="evaluation",
+                paths=[output_csv],
+                metadata={
+                    "features_csv_sha256": features_sha256,
+                    "total_rows": int(len(results_df)),
+                },
+            )
+        finish_wandb_run(run)
+
     return results_df
 
 
@@ -238,6 +292,10 @@ if __name__ == "__main__":
     parser.add_argument("--random-state", type=int, default=42, help="Random state (default: 42)")
     parser.add_argument("--output", type=str, default=None, help="Output CSV path")
     parser.add_argument("--allow-synthetic", action="store_true", help="Allow synthetic audio features for dry-runs")
+    parser.add_argument("--wandb-mode", choices=["auto", "online", "offline", "disabled"], default="disabled", help="W&B logging mode (default: disabled)")
+    parser.add_argument("--wandb-group", type=str, default=None, help="Optional W&B run group")
+    parser.add_argument("--wandb-run-name", type=str, default=None, help="Optional W&B run name")
+    parser.add_argument("--upload-artifacts", action="store_true", help="Upload trivial baseline CSV as W&B Artifact")
     args = parser.parse_args()
     run_trivial_baselines(
         n_trials=args.n_trials,
@@ -249,4 +307,8 @@ if __name__ == "__main__":
         n_pca=args.n_pca,
         iqr_mult=args.iqr_mult,
         random_state=args.random_state,
+        wandb_mode=args.wandb_mode,
+        wandb_group=args.wandb_group,
+        wandb_run_name=args.wandb_run_name,
+        upload_artifacts=args.upload_artifacts,
     )
