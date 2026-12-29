@@ -1,0 +1,57 @@
+{
+  "dataset": "DMDD / Deezer 2018 (Delbouys et al., 2018)",
+  "total_songs": 18644,
+  "unique_points_raw": 2720,
+  "unique_points_rounded_4dp": 2720,
+  "all_songs": {
+    "valence": {
+      "mean": -0.06725822099099144,
+      "std": 1.0578715598053132,
+      "min": -2.14809720439,
+      "median": 0.032223702483,
+      "max": 1.54671444505
+    },
+    "arousal": {
+      "mean": 0.1957198380408611,
+      "std": 0.9606620785147136,
+      "min": -2.33360415255,
+      "median": 0.0401982846033,
+      "max": 2.75509078069
+    }
+  },
+  "unique_points": {
+    "valence": {
+      "mean": -0.37066473144344286,
+      "std": 0.7981282629108088,
+      "min": -2.14809720439,
+      "median": -0.4646150237465,
+      "max": 1.54671444505
+    },
+    "arousal": {
+      "mean": 0.05961530619304083,
+      "std": 0.7223721668614533,
+      "min": -2.33360415255,
+      "median": -0.01412590432035,
+      "max": 2.75509078069
+    },
+    "frequency": {
+      "mean": 6.854411764705882,
+      "std": 59.39430810176505,
+      "min": 1.0,
+      "median": 1.0,
+      "max": 1732.0
+    }
+  },
+  "quadrants_songs_raw_sign": {
+    "Q1_Happy": 6001,
+    "Q2_Angry": 3638,
+    "Q3_Sad": 5444,
+    "Q4_Calm": 3561
+  },
+  "quadrants_unique_points_raw_sign": {
+    "Q1_Happy": 502,
+    "Q2_Angry": 832,
+    "Q3_Sad": 1047,
+    "Q4_Calm": 339
+  }
+}

@@ -31,14 +31,19 @@ from src.models.baseline_gaur.deam_loader import (
     get_default_deam_path,
     load_or_generate_deam_dataset,
 )
-from src.models.baseline_gaur.metrics import evaluate_playlist
+from src.models.baseline_gaur.dmdd_loader import compute_dmdd_distribution_stats, load_dmdd_dataset
+from src.models.baseline_gaur.metrics import calculate_audio_smoothness_pcc, evaluate_playlist
 from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
 from src.models.baseline_gaur.preprocessing import GaurPreprocessor
 from src.models.baseline_gaur.stage1_knn import (
     calculate_target_waypoint,
     query_stage1_knn,
 )
-from src.models.baseline_gaur.stage2_selector import calculate_audio_distance
+from src.models.baseline_gaur.stage2_selector import (
+    calculate_audio_distance,
+    select_best_candidate,
+    weighted_jaccard_distance,
+)
 from src.models.baseline_gaur.utils_cuda import get_runtime_metadata
 from src.models.baseline_gaur.wandb_utils import compute_sha256, resolve_wandb_mode
 from src.models.proposed_trajectory.proposed_generator import (
@@ -122,9 +127,16 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         dest_id = s_dest['track_id']
 
         target = np.array([0.0, 0.0])
-        candidates = query_stage1_knn(self.dataset, target, k_neighbors=7, visited_track_ids=visited, dest_track_id=dest_id)
+        candidates = query_stage1_knn(
+            self.dataset,
+            target,
+            k_neighbors=7,
+            visited_track_ids=visited,
+            dest_track_id=dest_id,
+            mode="tracks",
+        )
 
-        self.assertEqual(len(candidates), 7, "Stage 1 must return exactly K candidates.")
+        self.assertEqual(len(candidates), 7, "Stage 1 tracks mode must return exactly K candidates.")
         self.assertNotIn(s_start['track_id'], candidates, "Start track must not be returned in candidates.")
         self.assertNotIn(dest_id, candidates, "Destination track must never be returned before step N.")
 
@@ -291,6 +303,136 @@ class TestBaselineGaurPipeline(unittest.TestCase):
 
         self.assertEqual(len(p_df), 4)
         self.assertEqual(recorded_calls, [(0, 3, 3), (1, 3, 2)])
+
+    def test_15_stage1_unique_coords_mode(self):
+        """Verifies strict Gaur §7.1-7.2 unique_coords excludes destination coordinate and expands shared points."""
+        toy = pd.DataFrame({
+            "track_id": ["T0", "T1", "T2", "T3", "T4", "T5"],
+            "song_title": ["S0", "S1", "S2", "S3", "S4", "S5"],
+            "artist_name": ["A"] * 6,
+            "valence": [0.0, 0.1, 0.1, 0.2, 0.9, 0.9],
+            "arousal": [0.0, 0.1, 0.1, 0.2, 0.9, 0.9],
+            "f0": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+            "f1": [0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
+        })
+        ds = SongDatasetClass(toy, ["f0", "f1"])
+        cands = query_stage1_knn(
+            ds,
+            np.array([0.1, 0.1]),
+            k_neighbors=2,
+            visited_track_ids={"T0"},
+            dest_track_id="T4",
+            mode="unique_coords",
+        )
+        # Coordinates (0.1, 0.1) -> [T1, T2] and (0.2, 0.2) -> [T3]; T5 shares dest coord (0.9, 0.9) and is excluded.
+        self.assertEqual(set(cands), {"T1", "T2", "T3"})
+        self.assertNotIn("T4", cands)
+        self.assertNotIn("T5", cands)
+
+    def test_16_stage2_gaur_vector_jaccard_and_random(self):
+        """Verifies Gaur §7.2 step-vector comparison, shifted Jaccard distance, and local RNG random."""
+        toy = pd.DataFrame({
+            "track_id": ["REF", "NEAR_REF", "TOWARD_DEST", "DEST"],
+            "song_title": ["R", "N", "T", "D"],
+            "artist_name": ["A"] * 4,
+            "valence": [0.0, 0.1, 0.1, 1.0],
+            "arousal": [0.0, 0.1, 0.1, 1.0],
+            "f0": [0.0, 0.01, 0.5, 1.0],
+            "f1": [0.0, 0.01, 0.5, 1.0],
+        })
+        ds = SongDatasetClass(toy, ["f0", "f1"])
+        ref_vec = np.array([0.0, 0.0])
+        target_step = np.array([0.5, 0.5])
+
+        tid_vec, _ = select_best_candidate(
+            ds,
+            ["NEAR_REF", "TOWARD_DEST"],
+            ref_vec,
+            metric="euclidean",
+            use_torch=False,
+            target_audio_step=target_step,
+            stage2_mode="gaur_vector",
+        )
+        tid_static, _ = select_best_candidate(
+            ds,
+            ["NEAR_REF", "TOWARD_DEST"],
+            ref_vec,
+            metric="euclidean",
+            use_torch=False,
+            target_audio_step=target_step,
+            stage2_mode="static_last",
+        )
+        self.assertEqual(tid_vec, "TOWARD_DEST")
+        self.assertEqual(tid_static, "NEAR_REF")
+
+        # Weighted Jaccard shifted on negative vectors: identical vectors -> 0.0, distinct -> (0, 1]
+        self.assertAlmostEqual(weighted_jaccard_distance(np.array([-1.0, 0.5]), np.array([-1.0, 0.5])), 0.0, places=6)
+        self.assertGreater(weighted_jaccard_distance(np.array([-1.0, 0.5]), np.array([0.5, -1.0])), 0.0)
+
+        rand_tid, rand_dist = select_best_candidate(
+            ds,
+            ["NEAR_REF", "TOWARD_DEST"],
+            ref_vec,
+            metric="random",
+            rng=np.random.default_rng(123),
+        )
+        self.assertIn(rand_tid, {"NEAR_REF", "TOWARD_DEST"})
+        self.assertEqual(rand_dist, 0.0)
+
+    def test_17_preprocessing_kbins_pca_orders_leak_free(self):
+        """Verifies Gaur §6.2 KBinsDiscretizer mode leaves V-A untouched and fits strictly on train."""
+        rng = np.random.default_rng(99)
+        n = 60
+        data = {
+            "track_id": [f"TR_{i}" for i in range(n)],
+            "song_title": [f"T {i}" for i in range(n)],
+            "artist_name": ["A"] * n,
+            "valence": rng.uniform(-1, 1, n),
+            "arousal": rng.uniform(-1, 1, n),
+        }
+        for i in range(5):
+            col = rng.normal(0.0, 1.0, n)
+            if i == 0:
+                col[0] = 500.0  # force extreme outlier > 5.5*IQR after PT
+            data[f"f{i}"] = col
+        df = pd.DataFrame(data)
+        orig_v = df["valence"].to_numpy().copy()
+
+        for order in ("after", "before"):
+            prep = GaurPreprocessor(n_pca_components=3, iqr_multiplier=2.0, outlier_mode="kbins", pca_order=order)
+            out_tr, cols = prep.fit_transform(df, [f"f{i}" for i in range(5)])
+            self.assertEqual(len(cols), 3)
+            np.testing.assert_allclose(out_tr["valence"].to_numpy(), orig_v, atol=1e-12)
+            out_va, cols_va = prep.transform(df.iloc[:5], [f"f{i}" for i in range(5)])
+            self.assertEqual(cols_va, cols)
+            self.assertTrue(np.all(np.isfinite(out_va[cols].to_numpy())))
+
+    def test_18_audio_smoothness_pcc(self):
+        """Verifies mean pairwise |PCC| audio smoothness bounds and linear perfection."""
+        linear_df = pd.DataFrame({
+            "f0": [0.0, 0.2, 0.4, 0.6, 0.8],
+            "f1": [1.0, 2.0, 3.0, 4.0, 5.0],
+            "f2": [5.0, 4.0, 3.0, 2.0, 1.0],
+        })
+        self.assertAlmostEqual(calculate_audio_smoothness_pcc(linear_df, ["f0", "f1", "f2"]), 1.0, places=6)
+
+    def test_19_dmdd_loader_and_schema_validation(self):
+        """Verifies DMDD zip loading (18,644 songs if present) and fail-closed schema check."""
+        deezer_zip = exp_root.parent / "dataset" / "deezer.zip"
+        if deezer_zip.exists():
+            df_dmdd, audio_cols = load_dmdd_dataset(dmdd_path=deezer_zip, mood_only=True)
+            self.assertEqual(len(df_dmdd), 18644)
+            self.assertEqual(audio_cols, ["mood_v", "mood_a"])
+            stats = compute_dmdd_distribution_stats(df_dmdd)
+            self.assertEqual(stats["total_songs"], 18644)
+            self.assertGreater(stats["unique_points_raw"], 2500)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_dir = Path(tmpdir)
+            for name in ("train.csv", "validation.csv", "test.csv"):
+                (bad_dir / name).write_text("bad_col,valence,arousal\n1,0.1,0.2\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_dmdd_dataset(dmdd_path=bad_dir, mood_only=True)
 
 
 if __name__ == '__main__':

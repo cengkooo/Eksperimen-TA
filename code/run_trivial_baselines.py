@@ -2,11 +2,11 @@
 Trivial Baseline Comparisons for Shaurya Gaur (2023) Evaluation Context.
 
 Provides paired non-acoustic / naive baselines over the exact same (Route, Trial, N)
-start/destination pairs as `run_quadrant_batch.py` so that Smoothness (PCC) and
-Evenness variance scores of Gaur (2023) can be interpreted against meaningful anchors:
-  1. random_walk    : Random unique intermediate songs between S_0 and S_N.
-  2. stage1_only    : Waypoint interpolation + KD-Tree nearest emotion match (no Stage 2 audio re-ranking).
-  3. valence_sorted : Linearly spaced intermediate tracks ordered strictly by Valence.
+start/destination pairs:
+  1. random_walk            : Random unique intermediate songs from the entire catalog.
+  2. random_stage1_neighbor : Random pick among Stage 1 unique_coords candidates (Gaur §9.1 'Random').
+  3. stage1_only            : Waypoint interpolation + nearest emotion match (no Stage 2 re-ranking).
+  4. valence_sorted         : Linearly spaced intermediate tracks ordered strictly by Valence.
 """
 
 import argparse
@@ -33,7 +33,9 @@ from src.models.baseline_gaur.deam_loader import (
     get_default_deam_path,
     load_or_generate_deam_dataset,
 )
+from src.models.baseline_gaur.dmdd_loader import load_dmdd_dataset
 from src.models.baseline_gaur.metrics import evaluate_playlist
+from src.models.baseline_gaur.playlist_generator import TwoStagePlaylistGenerator
 from src.models.baseline_gaur.preprocessing import GaurPreprocessor
 from src.models.baseline_gaur.stage1_knn import (
     calculate_target_waypoint,
@@ -107,6 +109,8 @@ def generate_stage1_only(
             k_neighbors=1,
             visited_track_ids=visited,
             dest_track_id=dest_id,
+            mode="unique_coords",
+            current_step=current_step,
         )
         chosen = dataset.get_song(candidates[0])
         songs.append(chosen)
@@ -145,11 +149,18 @@ def generate_valence_sorted(
 def run_trivial_baselines(
     n_trials: int = 5,
     output_csv: str | None = None,
+    dataset_name: str = "deam",
     deam_path: str | None = None,
+    dmdd_path: str | None = None,
+    dmdd_mood_only: bool = False,
+    download_dmdd: bool = False,
     features_csv: str | None = None,
     allow_synthetic: bool = False,
     n_values: list[int] | None = None,
+    k_random_stage1: int = 7,
     n_pca: int = 12,
+    outlier_mode: str = "kbins",
+    pca_order: str = "after",
     iqr_mult: float = 5.5,
     random_state: int = 42,
     wandb_mode: str = "disabled",
@@ -163,16 +174,39 @@ def run_trivial_baselines(
         f"| gpu={meta['gpu_name']} | git={meta['git_commit_sha']}"
     )
 
-    deam_dir = deam_path or get_default_deam_path()
-    df_raw, audio_cols = load_or_generate_deam_dataset(
-        deam_root=deam_dir,
-        features_csv_path=features_csv,
-        random_state=random_state,
-        allow_synthetic=allow_synthetic,
-    )
-    preprocessor = GaurPreprocessor(n_pca_components=n_pca, iqr_multiplier=iqr_mult)
-    df_clean, pca_cols = preprocessor.fit_transform(df_raw, audio_feature_cols=audio_cols)
-    dataset = SongDatasetClass(df=df_clean, audio_feature_cols=pca_cols)
+    if dataset_name == "dmdd":
+        df_raw, audio_cols = load_dmdd_dataset(
+            dmdd_path=dmdd_path,
+            features_csv_path=features_csv,
+            mood_only=dmdd_mood_only or (features_csv is None),
+            download_if_missing=download_dmdd,
+        )
+        slug_ds = "dmdd"
+    else:
+        deam_dir = deam_path or get_default_deam_path()
+        df_raw, audio_cols = load_or_generate_deam_dataset(
+            deam_root=deam_dir,
+            features_csv_path=features_csv,
+            random_state=random_state,
+            allow_synthetic=allow_synthetic,
+        )
+        slug_ds = "deam"
+
+    is_mood_only = df_raw.attrs.get("feature_source") == "dmdd_mood_only"
+    if is_mood_only:
+        df_clean = df_raw.copy()
+        feat_cols = list(audio_cols)
+    else:
+        preprocessor = GaurPreprocessor(
+            n_pca_components=n_pca,
+            iqr_multiplier=iqr_mult,
+            outlier_mode=outlier_mode,
+            pca_order=pca_order,
+            random_state=random_state,
+        )
+        df_clean, feat_cols = preprocessor.fit_transform(df_raw, audio_feature_cols=audio_cols)
+
+    dataset = SongDatasetClass(df=df_clean, audio_feature_cols=feat_cols)
 
     routes = [
         ("Diagonal_Q3_to_Q1", 3, 1),
@@ -192,9 +226,19 @@ def run_trivial_baselines(
                 s_start = dataset.get_song_in_quadrant(q_start, seed=seed)
                 s_dest = dataset.get_song_in_quadrant(q_dest, seed=seed + 999)
 
+                rand_stage1_gen = TwoStagePlaylistGenerator(
+                    dataset=dataset,
+                    k_neighbors=k_random_stage1,
+                    metric="random",
+                    stage1_mode="unique_coords",
+                    random_state=seed + 3030,
+                )
                 variants = {
                     "random_walk": generate_random_walk(
                         dataset, s_start["track_id"], s_dest["track_id"], length, seed=seed + 2026
+                    ),
+                    "random_stage1_neighbor": rand_stage1_gen.generate_playlist(
+                        s_start["track_id"], s_dest["track_id"], length
                     ),
                     "stage1_only": generate_stage1_only(
                         dataset, s_start["track_id"], s_dest["track_id"], length
@@ -204,7 +248,7 @@ def run_trivial_baselines(
                     ),
                 }
                 for method_name, p_df in variants.items():
-                    eval_res = evaluate_playlist(p_df, audio_feature_cols=pca_cols)
+                    eval_res = evaluate_playlist(p_df, audio_feature_cols=feat_cols)
                     records.append({
                         "Route": route_name,
                         "Start_Quadrant": q_start,
@@ -213,6 +257,7 @@ def run_trivial_baselines(
                         "Trial": trial_idx,
                         "Method": method_name,
                         "Smoothness_PCC": eval_res["smoothness_va_pcc"],
+                        "Audio_Smoothness_PCC": eval_res["smoothness_audio_pcc"],
                         "Evenness_VA_Var": eval_res["evenness_va_var"],
                         "Evenness_Audio_Var": eval_res["evenness_audio_var"],
                         "Mean_VA_Step": eval_res["evenness_va_mean_rmse"],
@@ -223,13 +268,15 @@ def run_trivial_baselines(
     if output_csv is None:
         out_dir = os.path.join(exp_root, "results", "tables")
         os.makedirs(out_dir, exist_ok=True)
-        output_csv = os.path.join(out_dir, "trivial_baselines_comparison_deam.csv")
+        output_csv = os.path.join(out_dir, f"trivial_baselines_comparison_{slug_ds}.csv")
 
     results_df.to_csv(output_csv, index=False)
     print(f"[+] Saved {len(results_df)} trivial baseline rows to: {output_csv}")
 
     summary = (
-        results_df.groupby(["Method"])[["Smoothness_PCC", "Evenness_VA_Var", "Evenness_Audio_Var"]]
+        results_df.groupby(["Method"])[
+            ["Smoothness_PCC", "Audio_Smoothness_PCC", "Evenness_VA_Var", "Evenness_Audio_Var"]
+        ]
         .agg(["mean", "std"])
         .reset_index()
     )
@@ -239,36 +286,39 @@ def run_trivial_baselines(
     features_csv_used = df_raw.attrs.get("features_csv_path")
     features_sha256 = compute_sha256(features_csv_used) if features_csv_used else None
     run, _ = init_wandb_run(
-        job_type="trivial-baselines",
+        job_type=f"trivial-baselines-{slug_ds}",
         mode=wandb_mode,
         group=wandb_group,
         run_name=wandb_run_name,
         config={
+            "dataset_slug": slug_ds,
             "feature_source": df_raw.attrs.get("feature_source", "unknown"),
             "is_synthetic_audio": bool(df_raw.attrs.get("is_synthetic_audio", False)),
             "features_csv_sha256": features_sha256,
             "n_trials": n_trials,
             "n_values": n_options,
-            "n_pca": n_pca,
-            "iqr_mult": iqr_mult,
+            "k_random_stage1": k_random_stage1,
             "random_state": random_state,
             "total_rows": int(len(results_df)),
         },
-        tags=["baseline-gaur", "trivial-baselines"],
+        tags=["gaur-2023", slug_ds, "trivial-baselines"],
     )
     if run is not None:
-        means = results_df.groupby("Method")[["Smoothness_PCC", "Evenness_VA_Var", "Evenness_Audio_Var"]].mean()
+        means = results_df.groupby("Method")[
+            ["Smoothness_PCC", "Audio_Smoothness_PCC", "Evenness_VA_Var", "Evenness_Audio_Var"]
+        ].mean()
         payload: dict[str, float] = {"trivial/rows": float(len(results_df))}
         for method_name, row in means.iterrows():
-            payload[f"trivial/{method_name}/smoothness_pcc_mean"] = float(row["Smoothness_PCC"])
+            payload[f"trivial/{method_name}/smoothness_va_pcc_mean"] = float(row["Smoothness_PCC"])
+            payload[f"trivial/{method_name}/smoothness_audio_pcc_mean"] = float(row["Audio_Smoothness_PCC"])
             payload[f"trivial/{method_name}/evenness_va_var_mean"] = float(row["Evenness_VA_Var"])
             payload[f"trivial/{method_name}/evenness_audio_var_mean"] = float(row["Evenness_Audio_Var"])
         run.log(payload)
-        log_dataframe_table(run, "tables/trivial_baselines_summary", summary)
+        log_dataframe_table(run, f"tables/trivial_baselines_summary_{slug_ds}", summary)
         if upload_artifacts:
             log_file_artifact(
                 run,
-                name="trivial-baselines-results",
+                name=f"trivial-baselines-{slug_ds}-results",
                 artifact_type="evaluation",
                 paths=[output_csv],
                 metadata={
@@ -283,28 +333,42 @@ def run_trivial_baselines(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run paired trivial baselines for Gaur (2023) comparison.")
-    parser.add_argument("--deam-path", type=str, default=None, help="Override DEAM root directory")
-    parser.add_argument("--features-csv", type=str, default=None, help="Optional extracted DEAM features CSV")
-    parser.add_argument("--n-trials", type=int, default=5, help="Number of trials per config (default: 5)")
-    parser.add_argument("--n-values", nargs="+", type=int, default=[5, 12, 19], help="List of playlist lengths N")
-    parser.add_argument("--n-pca", type=int, default=12, help="Number of PCA components (default: 12)")
-    parser.add_argument("--iqr-mult", type=float, default=5.5, help="IQR outlier clipping multiplier (default: 5.5)")
-    parser.add_argument("--random-state", type=int, default=42, help="Random state (default: 42)")
-    parser.add_argument("--output", type=str, default=None, help="Output CSV path")
-    parser.add_argument("--allow-synthetic", action="store_true", help="Allow synthetic audio features for dry-runs")
-    parser.add_argument("--wandb-mode", choices=["auto", "online", "offline", "disabled"], default="disabled", help="W&B logging mode (default: disabled)")
-    parser.add_argument("--wandb-group", type=str, default=None, help="Optional W&B run group")
-    parser.add_argument("--wandb-run-name", type=str, default=None, help="Optional W&B run name")
-    parser.add_argument("--upload-artifacts", action="store_true", help="Upload trivial baseline CSV as W&B Artifact")
+    parser.add_argument("--dataset", choices=["deam", "dmdd"], default="deam")
+    parser.add_argument("--deam-path", type=str, default=None)
+    parser.add_argument("--dmdd-path", type=str, default=None)
+    parser.add_argument("--dmdd-mood-only", action="store_true")
+    parser.add_argument("--download-dmdd", action="store_true")
+    parser.add_argument("--features-csv", type=str, default=None)
+    parser.add_argument("--n-trials", type=int, default=5)
+    parser.add_argument("--n-values", nargs="+", type=int, default=[5, 12, 19])
+    parser.add_argument("--k-random-stage1", type=int, default=7)
+    parser.add_argument("--n-pca", type=int, default=12)
+    parser.add_argument("--outlier-mode", choices=["kbins", "iqr_clip"], default="kbins")
+    parser.add_argument("--pca-order", choices=["after", "before"], default="after")
+    parser.add_argument("--iqr-mult", type=float, default=5.5)
+    parser.add_argument("--random-state", type=int, default=42)
+    parser.add_argument("--output", type=str, default=None)
+    parser.add_argument("--allow-synthetic", action="store_true")
+    parser.add_argument("--wandb-mode", choices=["auto", "online", "offline", "disabled"], default="disabled")
+    parser.add_argument("--wandb-group", type=str, default=None)
+    parser.add_argument("--wandb-run-name", type=str, default=None)
+    parser.add_argument("--upload-artifacts", action="store_true")
     args = parser.parse_args()
     run_trivial_baselines(
         n_trials=args.n_trials,
         output_csv=args.output,
+        dataset_name=args.dataset,
         deam_path=args.deam_path,
+        dmdd_path=args.dmdd_path,
+        dmdd_mood_only=args.dmdd_mood_only,
+        download_dmdd=args.download_dmdd,
         features_csv=args.features_csv,
         allow_synthetic=args.allow_synthetic,
         n_values=args.n_values,
+        k_random_stage1=args.k_random_stage1,
         n_pca=args.n_pca,
+        outlier_mode=args.outlier_mode,
+        pca_order=args.pca_order,
         iqr_mult=args.iqr_mult,
         random_state=args.random_state,
         wandb_mode=args.wandb_mode,

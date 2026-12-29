@@ -42,6 +42,9 @@ dev = [
     "nbstripout>=0.7.1",
     "pre-commit>=3.7.0",
 ]
+msd = [
+    "h5py>=3.10.0",
+]
 
 [tool.uv]
 conflicts = [

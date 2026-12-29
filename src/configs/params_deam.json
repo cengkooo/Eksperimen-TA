@@ -1,18 +1,28 @@
 {
   "dataset": "DEAM",
   "feature_mode": "real_required (src/data/processed/deam_extracted_features.csv; use --allow-synthetic strictly for dry-runs)",
+  "gaur_replication": {
+    "stage1_mode": "unique_coords",
+    "stage2_mode": "gaur_vector",
+    "outlier_mode": "kbins",
+    "pca_order": "after",
+    "transform_va": false,
+    "bidirectional_routes": 12
+  },
   "single_run": {
     "playlist_length": 12,
     "k_neighbors": 7,
-    "metrics": ["cosine", "euclidean", "manhattan"]
+    "primary_metric": "euclidean",
+    "metrics": ["euclidean", "manhattan", "cosine", "jaccard", "random"]
   },
   "batch": {
-    "routes": 6,
-    "k_values": [5, 7, 15],
+    "routes": 12,
+    "k_values": [3, 7, 11, 15, 19],
     "playlist_lengths": [5, 12, 19],
-    "metrics": ["cosine", "euclidean", "manhattan"],
-    "n_runs_per_config": 5,
-    "total_evaluations": 810
+    "gaur_full_k_values": [3, 7, 11, 15, 19, 23, 27, 31],
+    "gaur_full_playlist_lengths": [3, 5, 7, 11, 13, 15, 17, 19],
+    "metrics": ["euclidean", "manhattan", "cosine", "jaccard", "random"],
+    "n_runs_per_config": 5
   },
   "random_state": 42,
   "hardware": {
