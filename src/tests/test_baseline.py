@@ -56,11 +56,16 @@ class TestBaselineGaurPipeline(unittest.TestCase):
     def setUpClass(cls):
         """Loads and prepares test dataset once (explicitly allowing synthetic audio in unit tests)."""
         cls.deam_path = get_default_deam_path()
-        cls.df_raw, cls.audio_cols = load_or_generate_deam_dataset(
-            deam_root=cls.deam_path,
-            random_state=42,
-            allow_synthetic=True,  # pipeline unit test only; not for experiment results
-        )
+        try:
+            cls.df_raw, cls.audio_cols = load_or_generate_deam_dataset(
+                deam_root=cls.deam_path,
+                random_state=42,
+                allow_synthetic=True,  # pipeline unit test only; not for experiment results
+            )
+        except FileNotFoundError as exc:
+            raise unittest.SkipTest(
+                f"DEAM dataset not found at {cls.deam_path}; skipping DEAM integration tests ({exc})."
+            ) from exc
 
         # Fit preprocessor
         cls.preprocessor = GaurPreprocessor(n_pca_components=12, iqr_multiplier=5.5, n_bins=20)
@@ -239,6 +244,33 @@ class TestBaselineGaurPipeline(unittest.TestCase):
         self.assertEqual(len(p_df), 4)
         self.assertEqual(recorded_calls, [(0, 3, 3), (1, 3, 2)])
 
+    def test_14_proposed_generator_waypoint_no_off_by_one(self):
+        """Verifies proposed trajectory generator also passes last_song index (no off-by-one)."""
+        from unittest.mock import patch
+
+        recorded_calls = []
+        original_fn = calculate_target_waypoint
+
+        def spy_waypoint(s_last_va, s_dest_va, current_step, total_steps):
+            recorded_calls.append((current_step, total_steps, total_steps - current_step))
+            return original_fn(s_last_va, s_dest_va, current_step, total_steps)
+
+        s_start = self.dataset.get_song_in_quadrant(3, seed=11)
+        s_dest = self.dataset.get_song_in_quadrant(1, seed=22)
+        gen = TrajectoryAlignedPlaylistGenerator(
+            dataset=self.dataset, trajectories={}, k_neighbors=5, trajectory_filter=False
+        )
+
+        with patch("src.models.proposed_trajectory.proposed_generator.calculate_target_waypoint", side_effect=spy_waypoint):
+            p_df = gen.generate_playlist(s_start["track_id"], s_dest["track_id"], playlist_length=4)
+
+        self.assertEqual(len(p_df), 4)
+        self.assertEqual(recorded_calls, [(0, 3, 3), (1, 3, 2)])
+
+
+class TestGaurAlgorithmsStandalone(unittest.TestCase):
+    """Dataset-agnostic tests that run cleanly in DMDD-only Colab without DEAM."""
+
     def test_12_preprocessor_transform_uses_fitted_iqr_bounds(self):
         """Verifies transform() applies fitted training IQR bounds rather than recomputing on val/test."""
         rng = np.random.default_rng(7)
@@ -280,29 +312,6 @@ class TestBaselineGaurPipeline(unittest.TestCase):
             sample.write_text("song_id,val\n1,2\n", encoding="utf-8")
             digest = compute_sha256(sample)
             self.assertEqual(len(digest), 64)
-
-    def test_14_proposed_generator_waypoint_no_off_by_one(self):
-        """Verifies proposed trajectory generator also passes last_song index (no off-by-one)."""
-        from unittest.mock import patch
-
-        recorded_calls = []
-        original_fn = calculate_target_waypoint
-
-        def spy_waypoint(s_last_va, s_dest_va, current_step, total_steps):
-            recorded_calls.append((current_step, total_steps, total_steps - current_step))
-            return original_fn(s_last_va, s_dest_va, current_step, total_steps)
-
-        s_start = self.dataset.get_song_in_quadrant(3, seed=11)
-        s_dest = self.dataset.get_song_in_quadrant(1, seed=22)
-        gen = TrajectoryAlignedPlaylistGenerator(
-            dataset=self.dataset, trajectories={}, k_neighbors=5, trajectory_filter=False
-        )
-
-        with patch("src.models.proposed_trajectory.proposed_generator.calculate_target_waypoint", side_effect=spy_waypoint):
-            p_df = gen.generate_playlist(s_start["track_id"], s_dest["track_id"], playlist_length=4)
-
-        self.assertEqual(len(p_df), 4)
-        self.assertEqual(recorded_calls, [(0, 3, 3), (1, 3, 2)])
 
     def test_15_stage1_unique_coords_mode(self):
         """Verifies strict Gaur §7.1-7.2 unique_coords excludes destination coordinate and expands shared points."""
