@@ -6,8 +6,17 @@ Seluruh perubahan penting pada kode dan struktur folder `EXPERIMENT/` dicatat di
 
 ### Planned
 - Eksekusi penuh `src/notebooks/colab_runner.ipynb` (DEAM 1.802 MP3) dan pembuatan notebook perbandingan DEAM vs metode usulan trajectory `2 Hz`.
-- Menjalankan `gaur_dmdd_replication.ipynb` di Google Colab Web (mode online W&B + Artifacts) bila ingin sinkronisasi cloud penuh.
 - Menambahkan unit test `pytest` tambahan untuk `src/models/proposed_trajectory/`.
+- Mengunggah atau mengeksekusi cabang irisan `DMDD ∩ MSD-224` di Google Colab jika ingin melengkapi log W&B cloud.
+
+## [0.4.1] - 2026-12-29
+
+### Added
+- `code/plot_gaur_report.py` — menghasilkan 5 grafik 300 dpi berbahasa Indonesia proporsional halaman UNESCO (`gaur_dmdd_traversal_plot_v2.png`, `gaur_dmdd_quadrant_skew.png`, `gaur_evenness_cosine_vs_pnorms.png`, `gaur_msd224_k_tradeoff.png`, `gaur_12routes_heatmap.png`) langsung dari CSV/JSON lokal tanpa mengubah gambar asli `baseline_dmdd_traversal_plot.png`.
+- Laporan akademik bedah hasil replikasi Gaur (2023) pada `Catatan-Memori/Catatan-Memori-Logs/05-Eksperimen/12-Bedah-Hasil-Replikasi-Gaur-2023.md` mencakup audit 9 run W&B cloud (`qe1ub2bn`, `t74l7g2t`, `k1824nxd`, `2k68s0wx`, `0ispu2jl`, dan penandaan run dummy `lfbhhn5f`).
+
+### Changed
+- Mengarsipkan salinan ber-output `src/notebooks/gaur_dmdd_replication.ipynb` (commit `5f271af`, 559.014 byte) ke `../arsip/colab_outputs_20261229/gaur_dmdd_replication_executed_5f271af.ipynb`, lalu membersihkan output notebook di repositori menggunakan `nbstripout`.
 
 ## [0.4.0] - 2026-12-29
 
