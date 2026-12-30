@@ -3,7 +3,9 @@ Proposed Two-Stage Trajectory-Aligned Playlist Generator.
 
 Reuses Stage 1 KD-Tree waypoint retrieval from baseline_gaur (with K=20 candidates),
 and applies Stage 2 Dynamic Mood Trajectory Alignment + Boundary Jump Cost (BJC)
-re-ranking. Supports `trajectory_filter=False` for ablation studies.
+re-ranking. When `trajectory_filter=False` (ablation OFF), delegates explicitly to
+`select_best_candidate(..., metric="cosine", stage2_mode="gaur_vector", target_audio_step=...)`
+so it matches Gaur's Stage 2 step-vector formulation rather than falling back to `static_last`.
 """
 
 from typing import Dict, List
@@ -44,6 +46,7 @@ class TrajectoryAlignedPlaylistGenerator:
         candidates: List[str],
         last_song: dict,
         target_dir: np.ndarray,
+        target_audio_step: np.ndarray,
     ) -> str:
         """Selects best candidate with trajectory alignment ON or OFF (ablation)."""
         if not self.trajectory_filter:
@@ -52,6 +55,8 @@ class TrajectoryAlignedPlaylistGenerator:
                 candidate_ids=candidates,
                 reference_audio_vec=last_song["audio_vector"],
                 metric="cosine",
+                target_audio_step=target_audio_step,
+                stage2_mode="gaur_vector",
             )
             return chosen_tid
 
@@ -104,19 +109,24 @@ class TrajectoryAlignedPlaylistGenerator:
             raise ValueError("Start or destination track_id not found in dataset.")
 
         s_dest_va = np.array([dest_song["valence"], dest_song["arousal"]], dtype=np.float64)
+        dest_audio = np.asarray(dest_song["audio_vector"], dtype=np.float64)
         playlist_tracks = [start_song]
         visited_ids = {start_track_id}
+        total_steps = playlist_length - 1
 
         for current_step in range(1, playlist_length - 1):
             last_song = playlist_tracks[-1]
             s_last_va = np.array([last_song["valence"], last_song["arousal"]], dtype=np.float64)
+            last_audio = np.asarray(last_song["audio_vector"], dtype=np.float64)
 
             # last_song sits at index (current_step - 1); destination sits at index (playlist_length - 1).
+            last_idx = current_step - 1
+            remaining_steps = total_steps - last_idx
             target_va = calculate_target_waypoint(
                 s_last_va=s_last_va,
                 s_dest_va=s_dest_va,
-                current_step=current_step - 1,
-                total_steps=playlist_length - 1,
+                current_step=last_idx,
+                total_steps=total_steps,
             )
             candidates = query_stage1_knn(
                 dataset=self.dataset,
@@ -124,12 +134,16 @@ class TrajectoryAlignedPlaylistGenerator:
                 k_neighbors=self.k_neighbors,
                 visited_track_ids=visited_ids,
                 dest_track_id=dest_track_id,
+                current_step=current_step,
             )
             if not candidates:
                 raise RuntimeError(f"No available candidates at step {current_step}.")
 
             target_dir = s_dest_va - s_last_va
-            chosen_tid = self._select_candidate(candidates, last_song, target_dir)
+            target_audio_step = (dest_audio - last_audio) / float(max(remaining_steps, 1))
+            chosen_tid = self._select_candidate(
+                candidates, last_song, target_dir, target_audio_step
+            )
             playlist_tracks.append(self.dataset.get_song(chosen_tid))
             visited_ids.add(chosen_tid)
 

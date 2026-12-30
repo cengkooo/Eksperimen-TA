@@ -146,7 +146,7 @@ python "EXPERIMENT/Code/baseline_gaur/experiments/run_experiment.py" --playlist_
    Euclidean          0.992504          0.000288            0.002053       0.042230         0.191666
    Manhattan          0.983973          0.000312            0.004336       0.043303         0.201044
    ```
-   > Angka di atas adalah **Mode B** (fitur akustik nyata dari 1.802 MP3, `data/processed/deam_extracted_features.csv`, PCA variance 99.10%). Hasil Mode A (sintetis) sebelumnya: Cosine 0.978100 / Euclidean 0.987591 / Manhattan 0.976171.
+   > **Catatan audit (29 Des 2026):** Angka di atas (`0.995043` / `0.978100`) adalah arsip eksperimen DEAM pra-patch sebelum perbaikan *off-by-one* Pers. 5 dan sebelum ekstraksi ulang `deam_extracted_features.csv` (re-run DEAM dijadwalkan pada TA 2). Untuk hasil replikasi bersih model acuan saat ini (DMDD `4.500` & MSD-224 `1.800`), lihat `12-Bedah-Hasil-Replikasi-Gaur-2023.md`.
 2. **Berkas CSV Playlist Hasil:**  
    Buka `EXPERIMENT/Code/baseline_gaur/experiments/results/baseline_cosine_deam_playlist.csv`.  
    Perhatikan kolom `step`, `track_id`, `valence`, dan `arousal`:

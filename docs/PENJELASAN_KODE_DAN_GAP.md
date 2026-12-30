@@ -242,9 +242,9 @@ Kesimpulan yang bisa diklaim:
 
 Bagian ini bukan untuk menjatuhkan kode, tapi supaya kamu tidak terkejut saat penguji membacanya.
 
-### 6.1 "KBinsDiscretizer 20 bins" tidak benar-benar terjadi
+### 6.1 Status `KBinsDiscretizer` pada `preprocessing.py` *(diperbarui 29 Des 2026)*
 
-`discretize_extreme_outliers()` membuat `KBinsDiscretizer`, memanggil `fit_transform`, menyimpan hasilnya ke variabel `discretized` — **lalu tidak memakainya**. Yang benar-benar diterapkan hanya `np.clip` ke batas IQR.
+Sebelum patch 28 sampai 29 Des 2026, `discretize_extreme_outliers()` memang membuang hasil `KBinsDiscretizer` dan hanya menerapkan `np.clip`. **Per 29 Des 2026 (`CHANGELOG.md [0.3.0]`)**, `preprocessing.py` sudah mendukung dua mode bebas kebocoran data: `outlier_mode="kbins"` (`KBinsDiscretizer(20)` aktif khusus fitur `> 5.5 × IQR` dari median sesuai Gaur §6.2, dipakai untuk irisan MSD-224 dan diuji `test_17`) serta `outlier_mode="iqr_clip"` (*IQR clipping* kontinu sesuai Gaur §9.4, dipakai untuk DEAM).
 
 - README dan PANDUAN menyebut "IQR Discretizer → 20 bins".
 - Kenyataan: hanya clipping.
@@ -426,7 +426,7 @@ Bagian ini yang paling penting untuk TA. Setiap gap ditulis sebagai: *kondisi di
 
 ## 10. Rekomendasi Langkah Berikutnya (Prioritas)
 
-1. **Bersihkan jebakan klaim** (30 menit): hapus/ganti `wandb-set-up.py` + folder `wandb/`; perbaiki klaim "KBinsDiscretizer" di README/PANDUAN; pastikan tidak ada dokumen yang menyebut "training" untuk baseline.
+1. **Bersihkan jebakan klaim** (selesai untuk `preprocessing.py` per 29 Des 2026): gunakan `outlier_mode="kbins"` untuk MSD-224 dan `iqr_clip` untuk DEAM; pastikan tidak ada dokumen yang menyebut "training" untuk baseline.
 2. **Tulis Bab Hasil baseline** (1–2 jam): pakai tabel §5.1–5.2, sertakan pembanding Mode A vs Mode B, nyatakan limitasi §6.
 3. **Bangun baseline trivial** (2–3 jam): random walk, sorted-by-valence, nearest-neighbor tanpa waypoint. Ini yang membuat angka 0.99 punya makna.
 4. **Uji signifikansi** (1 jam): Wilcoxon signed-rank pada 540 baris yang sudah paired per trial.

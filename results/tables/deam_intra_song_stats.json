@@ -1,20 +1,20 @@
 {
     "dataset": "DEAM (MediaEval 2017)",
     "total_songs": 1802,
-    "analyzed_time_window": "15.0s - 45.0s (30 detik efektif, 60 timeframes)",
+    "analyzed_time_window": "15.0s - 44.5s (30 detik efektif, 60 timeframes, 0 NaN)",
     "sampling_rate_hz": 2.0,
     "metrics": {
-        "mean_intra_song_v_std": 0.0318868981117244,
+        "mean_intra_song_v_std": 0.03187004298079128,
         "max_intra_song_v_std": 0.1610455672151119,
-        "mean_intra_song_a_std": 0.03758194374297438,
+        "mean_intra_song_a_std": 0.037563939245205055,
         "max_intra_song_a_std": 0.18799694072569967,
-        "mean_intra_song_v_range": 0.1177683655389065,
+        "mean_intra_song_v_range": 0.11768327489887707,
         "max_intra_song_v_range": 0.507,
-        "mean_intra_song_a_range": 0.13505084421340482,
+        "mean_intra_song_a_range": 0.1350105186492167,
         "max_intra_song_a_range": 0.595,
-        "mean_euclidean_displacement": 0.19371948269962264,
-        "max_euclidean_displacement": 0.4822986626562425,
-        "quadrant_crossing_songs_count": 1768,
-        "quadrant_crossing_percentage": 98.11320754716981
+        "mean_euclidean_displacement": 0.1260602392062039,
+        "max_euclidean_displacement": 0.60042734781154,
+        "quadrant_crossing_songs_count": 338,
+        "quadrant_crossing_percentage": 18.756936736958934
     }
 }

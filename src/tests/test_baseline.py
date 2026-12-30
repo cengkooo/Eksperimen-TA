@@ -443,6 +443,49 @@ class TestGaurAlgorithmsStandalone(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_dmdd_dataset(dmdd_path=bad_dir, mood_only=True)
 
+    def test_20_ablation_off_uses_explicit_gaur_vector(self):
+        """Verifies ablation OFF passes explicit gaur_vector + target_audio_step (no silent static_last)."""
+        from unittest.mock import patch
+
+        toy = pd.DataFrame({
+            "track_id": ["REF", "NEAR_REF", "TOWARD_DEST", "DEST"],
+            "song_title": ["R", "N", "T", "D"],
+            "artist_name": ["A"] * 4,
+            "valence": [0.0, 0.1, 0.1, 0.8],
+            "arousal": [0.0, 0.1, 0.1, 0.8],
+            "f0": [1.0, 2.0, 1.0, 1.0],
+            "f1": [0.0, 0.0, 1.0, 3.0],
+        })
+        ds = SongDatasetClass(toy, ["f0", "f1"])
+        gen = TrajectoryAlignedPlaylistGenerator(
+            dataset=ds, trajectories={}, k_neighbors=2, trajectory_filter=False
+        )
+
+        # 1. Behavioral check: gaur_vector chooses TOWARD_DEST, whereas static_last chooses NEAR_REF.
+        pl_df = gen.generate_playlist("REF", "DEST", playlist_length=3)
+        self.assertEqual(list(pl_df["track_id"]), ["REF", "TOWARD_DEST", "DEST"])
+
+        # 2. Explicit argument check: stage2_mode and target_audio_step are passed properly.
+        recorded_kwargs = []
+        original_fn = select_best_candidate
+
+        def spy_select(*args, **kwargs):
+            recorded_kwargs.append(kwargs)
+            return original_fn(*args, **kwargs)
+
+        with patch(
+            "src.models.proposed_trajectory.proposed_generator.select_best_candidate",
+            side_effect=spy_select,
+        ):
+            gen.generate_playlist("REF", "DEST", playlist_length=3)
+
+        self.assertEqual(len(recorded_kwargs), 1)
+        call = recorded_kwargs[0]
+        self.assertEqual(call.get("stage2_mode"), "gaur_vector")
+        self.assertEqual(call.get("metric"), "cosine")
+        self.assertIsNotNone(call.get("target_audio_step"))
+        np.testing.assert_allclose(call["target_audio_step"], np.array([0.0, 1.5]), rtol=1e-6)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
